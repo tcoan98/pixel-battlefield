@@ -245,7 +245,7 @@ function updateMortar(){
  if(mortar.phase==='firing'){
    if(!crewReady())cancelMortar('Crew interrupted.');
    else if(simTime-mortar.started>=MORTAR.fireTime-1e-8){
-     const p=mortar.target;mortarShells.push({...p,fromX:player.x+4,fromY:player.y-1,team:player.team,launched:simTime,impactAt:simTime+MORTAR.flightTime});
+     const p=mortar.target;mortarShells.push({...p,fromX:player.x+4,fromY:player.y-1,visualHeight:Math.max(120,viewH*1.2,Math.max(player.y-1,p.y)-cam.y+36),team:player.team,launched:simTime,impactAt:simTime+MORTAR.flightTime});
      mortar.cooldownUntil=simTime+MORTAR.reloadTime;releaseCrew();mortar.phase='idle';mortar.target=null;syncMortarView();say('Round launched. Impact in '+MORTAR.flightTime+'s.');
    }
  }
@@ -320,8 +320,11 @@ function drawMortarTarget(p,color,dashed=false){
 // Exaggerated screen-space height for the pixel-art flight, independent of damage or gameplay.
 function mortarFlightPose(s,t){
  t=clamp(t,0,1);
- const distance=Math.hypot(s.x-s.fromX,s.y-s.fromY),peak=clamp(18+distance*.095,18,34);
- const x=s.fromX+(s.x-s.fromX)*t,y=s.fromY+(s.y-s.fromY)*t,z=4*t*(1-t)*peak;
+ // A stylized near-vertical departure and arrival. Horizontal movement is hidden high above the camera.
+ const leg=.28,travel=clamp((t-leg)/(1-2*leg),0,1),u=travel*travel*(3-2*travel);
+ const peak=s.visualHeight, ramp=clamp(Math.min(t,1-t)/leg,0,1);
+ const z=peak*(ramp*(1.25-.25*ramp)+(travel>0&&travel<1?.14*Math.sin(Math.PI*travel):0));
+ const x=s.fromX+(s.x-s.fromX)*u,y=s.fromY+(s.y-s.fromY)*u;
  return {x,y,z,screenY:y-z};
 }
 function mortarFlightProgress(s){return clamp((simTime-s.launched)/(s.impactAt-s.launched),0,1);}
