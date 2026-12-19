@@ -163,6 +163,7 @@ let gaitDistance=0,gaitDirection=0,gaitMoving=false;
 const BOT_CLASS_FOR_SLOT=['infantry','recon','infantry','infantry','mortar','infantry','infantry','infantry','recon','infantry'];
 const BOT_COUNT=20,BLUE_TEAM='#275fe8',RED_TEAM='#e5474a',SHOT_SPEED=110,SHOT_LIFE=.68,HIT_RADIUS=2.4,RESPAWN_TIME=1.8;let populationEnabled=true,bots=[],populationSeed=494935,visibleBots=0,perfFrames=0,perfElapsed=0,perfWork=0,playerOuts=0;
 // Mortar is a low-fidelity game ability. All distances are logical art pixels.
+const HEALTH={max:100,infantry:34,mortar:34,recon:50,reconCenter:100,centerRadius:.65};
 const MORTAR={radius:8,sigma:4,falloff:20,fireTime:5,flightTime:2.5,reloadTime:15,crewDistance:7.5};
 let mortar={phase:'idle',helper:null,helperGoal:null,target:null,started:0,cooldownUntil:0},mortarShells=[],mortarEffects=[];
 // Fictional class balance, in game pixels and simulation seconds.
@@ -170,7 +171,7 @@ const INFANTRY={magazine:20,reloadTime:2,shotInterval:.19};
 const RECON={magazine:5,shotInterval:1.25,reloadTime:3,aimSpeed:4,range:132,shotSpeed:1056,trailFade:.22,aimMoveSpread:Math.PI/30,hipMoveSpread:Math.PI/15};
 let recon={ammo:RECON.magazine,nextShot:0,reloadUntil:0},reconTrails=[];
 const botRandom=()=>{populationSeed=(Math.imul(populationSeed,1664525)+1013904223)>>>0;return populationSeed/4294967296};
-function resetTargets(){targets=targetOffsets.map(([x,y],i)=>({...nearest(spawn.x+x,spawn.y+y),d:(i+3)%8,downUntil:0,hp:100,team:RED_TEAM,invulnerableUntil:0}));}
+function resetTargets(){targets=targetOffsets.map(([x,y],i)=>({...nearest(spawn.x+x,spawn.y+y),d:(i+3)%8,downUntil:0,hp:HEALTH.max,expression:freshExpression(),team:RED_TEAM,invulnerableUntil:0}));}
 // A compact navigation graph is shared by all bots. Movement and shots obey the same grid as the player.
 const NAV_STEP=4,NAV_W=Math.ceil(W/NAV_STEP),NAV_H=Math.ceil(H/NAV_STEP),NAV_COUNT=NAV_W*NAV_H;
 const navPoints=Array.from({length:NAV_COUNT},(_,i)=>({x:(i%NAV_W)*NAV_STEP+2,y:Math.floor(i/NAV_W)*NAV_STEP+2}));
@@ -187,7 +188,7 @@ function aimSolution(p,target,checkCover=true){let best=null;for(let d=0;d<8;d++
 function aimError(p,target){let best=30;for(let d=0;d<8;d++){const q=shotGeometry(p,d),dx=target.x-q.x,dy=target.y-q.y,along=dx*q.u+dy*q.v;if(along>0&&along<SHOT_SPEED*SHOT_LIFE+12)best=Math.min(best,Math.abs(dx*q.v-dy*q.u));}return best}
 function alive(p){return p.downUntil===0}
 function targetable(p){return alive(p)&&simTime>=p.invulnerableUntil}
-function resetEntity(p,x,y,d){const q=nearest(x,y);Object.assign(p,q,{d,vx:0,vy:0,downUntil:0,invulnerableUntil:simTime+.7,gaitMoving:false,hp:100,rifle:freshInfantryMagazine()});}
+function resetEntity(p,x,y,d){const q=nearest(x,y);Object.assign(p,q,{d,vx:0,vy:0,downUntil:0,invulnerableUntil:simTime+.7,gaitMoving:false,hp:HEALTH.max,expression:freshExpression(),rifle:freshInfantryMagazine()});}
 // Three positional groups per team. Position slots stay reserved even while a bot respawns.
 // West-side route approaches; east-side approaches are their rotated counterparts.
 const MAP_ROUTES={arena:[[286,64],[281,160],[286,238]],forest:[[282,65],[254,148],[282,248]],desert:[[283,57],[282,160],[273,257]],oasis:[[279,103],[254,161],[282,221]]};
@@ -293,7 +294,7 @@ function decideBot(b){b.thinkAt=simTime+.10+botRandom()*.09;b.moveDirection=null
 }
 function updateBots(dt){coordinateTeams();for(const b of bots){if(!alive(b)){if(simTime>=b.downUntil)botSpawn(b);else continue;}if(b.botClass==='infantry')updateInfantryMagazine(b);if(b.botClass==='recon')updateBotRecon(b);if(b.botClass==='mortar')advanceBotMortar(b);b.pressure=Math.max(0,b.pressure-dt*.12);if(simTime>=b.thinkAt)decideBot(b);const ox=b.x,oy=b.y;if(b.moveDirection!==null){const [dx,dy]=dirs[b.moveDirection],l=Math.hypot(dx,dy),speed=b.botClass==='recon'&&b.state==='holding'?RECON.aimSpeed:MOVE_SPEED,nx=ox+dx/l*speed*dt,ny=oy+dy/l*speed*dt;if(valid(nx,ny)){b.x=nx;b.y=ny;}else{if(valid(nx,oy))b.x=nx;if(valid(b.x,ny))b.y=ny;}}
   const traveled=Math.hypot(b.x-ox,b.y-oy);b.vx=dt?(b.x-ox)/dt:0;b.vy=dt?(b.y-oy)/dt:0;b.gaitMoving=traveled>1e-6;if(b.gaitMoving){if(b.botClass==='recon')b.reconSteadyAt=simTime+.35;b.gaitDistance+=traveled;b.gaitDirection=angleDir(b.x-ox,b.y-oy);b.blockedFor=0;}else if(b.moveDirection!==null){b.blockedFor+=dt;if(b.blockedFor>.16){b.pathAt=0;b.thinkAt=0;b.blockedFor=0;}}}}
-function setPopulation(on){clearMortar();resetRecon();player.rifle=freshInfantryMagazine();populationEnabled=on;if(on){spawnBots();}else{bots=[];resetTargets();}player.downUntil=0;player.invulnerableUntil=0;player.hp=100;visibleBots=0;bullets=[];sparks=[];reconTrails=[];const btn=document.getElementById('population');btn.classList.toggle('active',on);btn.setAttribute('aria-pressed',on);document.getElementById('populationLabel').textContent=on?'10 blue · 10 red + you':'Solo playground';document.getElementById('visibleStat').hidden=!on;document.getElementById('classMix').hidden=!on;document.getElementById('botActions').hidden=!on;document.getElementById('visibleCount').textContent='0';say(on?'10 blue + 10 red · coordinated positions.':'Solo practice targets restored.');canvas.focus({preventScroll:true});}
+function setPopulation(on){clearMortar();resetRecon();player.rifle=freshInfantryMagazine();populationEnabled=on;if(on){spawnBots();}else{bots=[];resetTargets();}player.downUntil=0;player.invulnerableUntil=0;player.hp=HEALTH.max;player.expression=freshExpression();visibleBots=0;bullets=[];sparks=[];reconTrails=[];const btn=document.getElementById('population');btn.classList.toggle('active',on);btn.setAttribute('aria-pressed',on);document.getElementById('populationLabel').textContent=on?'10 blue · 10 red + you':'Solo playground';document.getElementById('visibleStat').hidden=!on;document.getElementById('classMix').hidden=!on;document.getElementById('botActions').hidden=!on;document.getElementById('visibleCount').textContent='0';say(on?'10 blue + 10 red · coordinated positions.':'Solo practice targets restored.');canvas.focus({preventScroll:true});}
 resetTargets();if(populationEnabled)spawnBots();const toast=document.getElementById('toast');function say(t,ms=2500){toast.textContent=t;toast.style.opacity='1';clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.style.opacity='0',ms)}say('10 vs. 10 · bots hold and rotate team positions.',6000);
 function setMode(m){mode=m;document.getElementById('traditional').classList.toggle('active',m==='traditional');document.getElementById('independent').classList.toggle('active',m==='independent');document.getElementById('traditional').setAttribute('aria-pressed',m==='traditional');document.getElementById('independent').setAttribute('aria-pressed',m==='independent');document.getElementById('aimHelp').innerHTML=m==='traditional'?'<b>Aim:</b> movement direction':'<b>Aim:</b> mouse direction';say(m==='traditional'?'Directional: movement determines facing.':'Twin-stick: movement and facing are independent.');canvas.focus({preventScroll:true});}
 function actionActive(){return !fullMap&&(role==='mortar'?(mortar.phase!=='idle'||mortarShells.some(s=>s.isPlayer)||mortarEffects.some(e=>e.isPlayer)):aimInputs.size>0&&ACTION_ZOOM[role]!=null);}
@@ -394,11 +395,11 @@ function advanceBotMortar(op){
    if(simTime-task.started>=MORTAR.fireTime-1e-8){launchMortarShell(op,task.target);task.cooldownUntil=simTime+MORTAR.reloadTime;op.lastFired=simTime;cancelBotMortar(op,1);}
  }
 }
-function mortarDamage(distance){if(distance<=MORTAR.radius)return 100;if(distance>MORTAR.falloff)return 0;return Math.round(100*Math.exp(-.5*((distance-MORTAR.radius)/MORTAR.sigma)**2));}
+function mortarDamage(distance){if(distance<=MORTAR.radius)return HEALTH.mortar;if(distance>MORTAR.falloff)return 0;return Math.round(HEALTH.mortar*Math.exp(-.5*((distance-MORTAR.radius)/MORTAR.sigma)**2));}
 function detonateMortar(shell){
  const list=populationEnabled?[...bots,player]:[...targets,player];let hitCount=0;
  for(const t of list){if(t.downUntil!==0&&t.downUntil>simTime)continue;if(t.invulnerableUntil>simTime)continue;const damage=mortarDamage(Math.hypot(t.x-shell.x,t.y-shell.y));if(!damage)continue;
-   t.hp=Math.max(0,(t.hp??100)-damage);if(t.hp===0){tagEntity(t,{team:shell.team,isPlayer:shell.isPlayer,owner:shell.owner});if(t.team!==shell.team)hitCount++;}else{sparks.push({x:t.x,y:t.y,ttl:.28,color:'#ffe2a0'});if(t!==player&&populationEnabled)t.pressure=Math.min(4,t.pressure+1.1);}
+   const down=applyDamage(t,damage,{team:shell.team,isPlayer:shell.isPlayer,owner:shell.owner},'#ffe2a0');if(down){if(t.team!==shell.team)hitCount++;}else if(t!==player&&populationEnabled)t.pressure=Math.min(4,t.pressure+1.1);
  }
  mortarEffects.push({x:shell.x,y:shell.y,isPlayer:shell.isPlayer,started:simTime,until:simTime+.75});if(shell.isPlayer&&alive(player))say(hitCount?'Mortar impact · '+hitCount+' enemy tagged.':'Mortar impact.');}
 function updateMortar(){
@@ -416,7 +417,7 @@ function updateMortar(){
  for(const shell of mortarShells)if(simTime>=shell.impactAt-1e-8){detonateMortar(shell);shell.done=true;}
  mortarShells=mortarShells.filter(shell=>!shell.done);mortarEffects=mortarEffects.filter(e=>simTime<e.until);if(wasActive!==actionActive())syncMortarView();
  // Practice targets recover in the original solo playground.
- if(!populationEnabled)for(const t of targets)if(t.downUntil!==0&&simTime>=t.downUntil){t.downUntil=0;t.hp=100;}
+ if(!populationEnabled)for(const t of targets)if(t.downUntil!==0&&simTime>=t.downUntil){t.downUntil=0;t.hp=HEALTH.max;t.expression=freshExpression();}
 }
 function mortarWarningFor(b){return mortarShells.find(s=>!s.done&&simTime<s.impactAt&&Math.hypot(b.x-s.x,b.y-s.y)<MORTAR.radius+MORTAR.sigma+1&&simTime-s.launched>.55+b.profile.reaction*2);}
 function evadeMortar(b){
@@ -426,7 +427,7 @@ function evadeMortar(b){
  return false;
 }
 function updateMortarUI(){
- const health=document.getElementById('healthValue');health.textContent=Math.round(player.hp??100)+' HP';
+ const health=document.getElementById('healthValue'),hp=Math.round(player.hp??HEALTH.max);health.textContent=hp+' HP';health.style.color=hp<=34?'#ff9d88':hp<=67?'#efd082':'#e4f1d2';
  if(role!=='mortar')return;
  let state='Ready',help='Right-click to call an ally.',pct=1;
  if(mortar.phase==='calling'){state='Calling';help='Waiting for a teammate. Right-click to cancel.';pct=.2;}
@@ -534,20 +535,67 @@ function updateReconUI(){
  document.getElementById('reconStatus').textContent=label;document.getElementById('reconProgress').style.width=Math.round(clamp(pct,0,1)*100)+'%';
  canvas.style.cursor=aiming&&mouse.active?'none':'crosshair';
 }
+// Health is shared by all playable units; visual expressions never enter the AI.
+function bulletDamage(b,t,x,y){
+ if(!b.recon)return HEALTH.infantry;
+ const speed=Math.hypot(b.vx,b.vy);
+ const offCenter=speed?Math.abs((t.x-x)*b.vy-(t.y-y)*b.vx)/speed:Infinity;
+ return offCenter<=HEALTH.centerRadius?HEALTH.reconCenter:HEALTH.recon;
+}
+function applyDamage(t,amount,shot,impactColor){
+ if(!alive(t)||amount<=0)return false;
+ t.hp=Math.max(0,(t.hp??HEALTH.max)-amount);
+ noteExpression(t,1.25);
+ if(t.hp===0){tagEntity(t,shot);return true;}
+ sparks.push({x:t.x,y:t.y,ttl:.15,color:impactColor||(shot.team===RED_TEAM?'#f4b6a4':'#b9e0f5')});return false;
+}
+function freshExpression(){return {stress:0,stressAt:simTime,smokeAt:-1,smokeUntil:0,smokeReadyAt:0,alertUntil:0,alertReadyAt:0,closeCharacter:false};}
+function expressionFor(p){return p.expression??(p.expression=freshExpression());}
+function noteExpression(p,amount){
+ const e=expressionFor(p);
+ e.stress=Math.min(5,Math.max(0,e.stress-(simTime-e.stressAt)*.55)+amount);e.stressAt=simTime;
+ if(e.stress>=2.3&&simTime>=e.smokeReadyAt){e.smokeAt=simTime;e.smokeUntil=simTime+1.35;e.smokeReadyAt=simTime+2.8;}
+}
+let expressionCheckAt=0;
+function updateExpressions(){
+ if(simTime<expressionCheckAt)return;expressionCheckAt=simTime+.12;
+ const actors=(populationEnabled?[...bots,player]:[...targets,player]).filter(alive);
+ for(const p of actors){
+   const e=expressionFor(p),near=actors.some(q=>q!==p&&(q.x-p.x)**2+(q.y-p.y)**2<(q.team===p.team?6:11)**2);
+   if(near&&!e.closeCharacter&&simTime>=e.alertReadyAt){e.alertUntil=simTime+.85;e.alertReadyAt=simTime+3;}
+   e.closeCharacter=near;
+ }
+}
 function tagEntity(t,shot){t.hp=0;if(t===mortar.helper||t===player)cancelMortar();if(t.assistingBot)cancelBotMortar(t.assistingBot);if(t.mortarTask?.phase!=='idle'&&t.mortarTask)cancelBotMortar(t);if(populationEnabled){t.downUntil=simTime+RESPAWN_TIME;t.gaitMoving=false;t.vx=0;t.vy=0;for(const ally of bots){if(ally!==t&&alive(ally)&&ally.team===t.team){const d=Math.hypot(ally.x-t.x,ally.y-t.y);if(d<20)ally.pressure=Math.min(4,ally.pressure+.65*(1-d/25));}}if(shot.isPlayer&&t.team!==player.team){hits++;document.getElementById('hits').textContent=hits;}if(t===player){playerOuts++;document.getElementById('outs').textContent=playerOuts;gaitMoving=false;sprinting=false;fireHeld=false;say('Tagged! Respawning…',RESPAWN_TIME*1000);}}else{t.downUntil=simTime+1.4;hits++;document.getElementById('hits').textContent=hits;}sparks.push({x:t.x,y:t.y,ttl:.22,color:shot.team===RED_TEAM?'#f97a67':'#76c6f2'});}
 function updateShots(dt){const entities=populationEnabled?[...bots,player]:targets;
  for(const b of bullets){const ox=b.x,oy=b.y,t=Math.min(dt,b.ttl);b.x+=b.vx*t;b.y+=b.vy*t;b.ttl-=t;const steps=Math.max(1,Math.ceil(Math.hypot(b.x-ox,b.y-oy)*2));let trailX=ox,trailY=oy;
  for(let i=1;i<=steps&&!b.done;i++){const xx=ox+(b.x-ox)*i/steps,yy=oy+(b.y-oy)*i/steps,ix=Math.round(xx),iy=Math.round(yy);if(!inMap(ix,iy)||terrain[index(ix,iy)]===2){b.done=true;break;}
   trailX=xx;trailY=yy;
-  for(const e of entities){if(populationEnabled){if(e===b.owner||e.team===b.team||!targetable(e))continue;}else if(e.downUntil>simTime)continue;const distance=Math.hypot(xx-e.x,yy-e.y);if(distance<HIT_RADIUS){b.done=true;tagEntity(e,b);break;}if(populationEnabled&&e!==player&&distance<5.7&&!b.near.has(e.id)){b.near.add(e.id);e.pressure=Math.min(4,e.pressure+.85);}}}
+  for(const e of entities){if(populationEnabled){if(e===b.owner||e.team===b.team||!targetable(e))continue;}else if(e.downUntil>simTime)continue;const distance=Math.hypot(xx-e.x,yy-e.y);if(distance<HIT_RADIUS){b.done=true;applyDamage(e,bulletDamage(b,e,xx,yy),b);break;}if(distance<5.7&&!b.near.has(e)){b.near.add(e);noteExpression(e,.8);if(populationEnabled&&e!==player)e.pressure=Math.min(4,e.pressure+.85);}}}
   if(b.trail){b.trail.x=trailX;b.trail.y=trailY;if(b.done||b.ttl<=1e-8)b.trail.finishedAt=simTime;}
  }
  reconTrails=reconTrails.filter(t=>t.finishedAt===null||simTime-t.finishedAt<RECON.trailFade);
  bullets=bullets.filter(b=>b.ttl>1e-8&&!b.done);for(const s of sparks)s.ttl-=dt;sparks=sparks.filter(s=>s.ttl>0);
 }
-function update(dt){if(!alive(player)&&simTime>=player.downUntil){resetEntity(player,spawn.x,spawn.y,2);resetRecon();stamina=1;staminaDelay=0;exhausted=false;gaitDistance=0;gaitMoving=false;say('Back in the arena.',900)}const playerActive=alive(player),priorX=player.x,priorY=player.y;let dx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),dy=(keys.has('s')||keys.has('arrowdown')?1:0)-(keys.has('w')||keys.has('arrowup')?1:0);if(touchMove){dx=touchMove[0];dy=touchMove[1]}if(!playerActive||(role==='mortar'&&mortar.phase!=='idle')){dx=0;dy=0;}const sprintRequested=keys.has('shift')||touchSprintHeld;if(exhausted&&!sprintRequested&&stamina>=RESTART_STAMINA)exhausted=false;const scoped=reconAiming(),canSprint=sprintRequested&&!scoped&&!exhausted&&stamina>0;if(dx||dy){let v=Math.hypot(dx,dy),speed=scoped?RECON.aimSpeed:canSprint?SPRINT_SPEED:MOVE_SPEED;if(mode==='traditional')player.d=angleDir(dx,dy);let nx=player.x+dx/v*speed*dt,ny=player.y+dy/v*speed*dt;if(valid(nx,ny)){player.x=nx;player.y=ny;}else{if(valid(nx,player.y))player.x=nx;if(valid(player.x,ny))player.y=ny;}}const traveled=Math.hypot(player.x-priorX,player.y-priorY);player.vx=dt?(player.x-priorX)/dt:0;player.vy=dt?(player.y-priorY)/dt:0;gaitMoving=traveled>1e-6;sprinting=canSprint&&gaitMoving;if(sprinting){stamina=Math.max(0,stamina-dt/SPRINT_DURATION);staminaDelay=RECOVERY_DELAY;if(stamina<=1e-8){stamina=0;exhausted=true;}}else{staminaDelay=Math.max(0,staminaDelay-dt);if(staminaDelay<=0)stamina=Math.min(1,stamina+dt/RECOVER_DURATION);}if(gaitMoving){gaitDistance+=traveled;gaitDirection=angleDir(player.x-priorX,player.y-priorY);}camera();if((mode==='independent'||scoped)&&mouse.active&&mortar.phase!=='firing'){let ax=mouse.x+cam.x-player.x,ay=mouse.y+cam.y-player.y;if(Math.hypot(ax,ay)>.4)player.d=angleDir(ax,ay);}updateRecon();updateInfantryMagazine(player);if(playerActive&&(keys.has(' ')||fireHeld))shoot();if(populationEnabled)updateBots(dt);updateShots(dt);updateMortar();}
+function update(dt){if(!alive(player)&&simTime>=player.downUntil){resetEntity(player,spawn.x,spawn.y,2);resetRecon();stamina=1;staminaDelay=0;exhausted=false;gaitDistance=0;gaitMoving=false;say('Back in the arena.',900)}const playerActive=alive(player),priorX=player.x,priorY=player.y;let dx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),dy=(keys.has('s')||keys.has('arrowdown')?1:0)-(keys.has('w')||keys.has('arrowup')?1:0);if(touchMove){dx=touchMove[0];dy=touchMove[1]}if(!playerActive||(role==='mortar'&&mortar.phase!=='idle')){dx=0;dy=0;}const sprintRequested=keys.has('shift')||touchSprintHeld;if(exhausted&&!sprintRequested&&stamina>=RESTART_STAMINA)exhausted=false;const scoped=reconAiming(),canSprint=sprintRequested&&!scoped&&!exhausted&&stamina>0;if(dx||dy){let v=Math.hypot(dx,dy),speed=scoped?RECON.aimSpeed:canSprint?SPRINT_SPEED:MOVE_SPEED;if(mode==='traditional')player.d=angleDir(dx,dy);let nx=player.x+dx/v*speed*dt,ny=player.y+dy/v*speed*dt;if(valid(nx,ny)){player.x=nx;player.y=ny;}else{if(valid(nx,player.y))player.x=nx;if(valid(player.x,ny))player.y=ny;}}const traveled=Math.hypot(player.x-priorX,player.y-priorY);player.vx=dt?(player.x-priorX)/dt:0;player.vy=dt?(player.y-priorY)/dt:0;gaitMoving=traveled>1e-6;sprinting=canSprint&&gaitMoving;if(sprinting){stamina=Math.max(0,stamina-dt/SPRINT_DURATION);staminaDelay=RECOVERY_DELAY;if(stamina<=1e-8){stamina=0;exhausted=true;}}else{staminaDelay=Math.max(0,staminaDelay-dt);if(staminaDelay<=0)stamina=Math.min(1,stamina+dt/RECOVER_DURATION);}if(gaitMoving){gaitDistance+=traveled;gaitDirection=angleDir(player.x-priorX,player.y-priorY);}camera();if((mode==='independent'||scoped)&&mouse.active&&mortar.phase!=='firing'){let ax=mouse.x+cam.x-player.x,ay=mouse.y+cam.y-player.y;if(Math.hypot(ax,ay)>.4)player.d=angleDir(ax,ay);}updateRecon();updateInfantryMagazine(player);if(playerActive&&(keys.has(' ')||fireHeld))shoot();if(populationEnabled)updateBots(dt);updateShots(dt);updateMortar();updateExpressions();}
 function pixel(x,y,c){ctx.fillStyle=c;const px=Math.round((x-cam.x)*renderScale),py=Math.round((y-cam.y)*renderScale),ex=Math.round((x+1-cam.x)*renderScale),ey=Math.round((y+1-cam.y)*renderScale);ctx.fillRect(px,py,Math.max(1,ex-px),Math.max(1,ey-py))}
-function drawCharacter(p,team){let x=p.x,y=p.y,s=sprites[p.d],moving=p===player?gaitMoving:p.gaitMoving,distance=p===player?gaitDistance:p.gaitDistance,direction=p===player?gaitDirection:p.gaitDirection;if(moving){const [dx,dy]=dirs[direction],length=Math.hypot(dx,dy),side=Math.floor(distance/1.8)%2===0?1:-1;let fx=Math.round((-dx-side*dy*.8)/length),fy=Math.round((-dy+side*dx*.8)/length);const occupied=(a,b)=>s.some(o=>o[0]===a&&o[1]===b);if(occupied(fx,fy)){fx=Math.round((-2*dx-side*dy*.8)/length);fy=Math.round((-2*dy+side*dx*.8)/length);}if(occupied(fx,fy)){fx=-dx*2;fy=-dy*2;}if(!occupied(fx,fy))pixel(x+fx,y+fy,team===RED_TEAM?'#a93337':'#214ba4');}const fine=(p===player&&reconAiming())||(p!==player&&p.botClass==='recon'&&p.state==='holding'&&p.reconAim);for(let i=0;i<(fine?3:s.length);i++)pixel(x+s[i][0],y+s[i][1],i===0?'#f4c59b':i<3?team:'#303b40');if(fine){const g=p===player?reconGeometry():p.reconAim;pixel(g.sx+g.aimU,g.sy+g.aimV,'#303b40');pixel(g.sx+g.aimU*2,g.sy+g.aimV*2,'#303b40');}if(p!==player&&p.botClass!=='infantry'&&p.botClass)pixel(x,y-4,p.botClass==='recon'?'#ffdf8a':'#c7a3f4');}
+function drawCharacter(p,team){let x=p.x,y=p.y,s=sprites[p.d],moving=p===player?gaitMoving:p.gaitMoving,distance=p===player?gaitDistance:p.gaitDistance,direction=p===player?gaitDirection:p.gaitDirection;if(moving){const [dx,dy]=dirs[direction],length=Math.hypot(dx,dy),side=Math.floor(distance/1.8)%2===0?1:-1;let fx=Math.round((-dx-side*dy*.8)/length),fy=Math.round((-dy+side*dx*.8)/length);const occupied=(a,b)=>s.some(o=>o[0]===a&&o[1]===b);if(occupied(fx,fy)){fx=Math.round((-2*dx-side*dy*.8)/length);fy=Math.round((-2*dy+side*dx*.8)/length);}if(occupied(fx,fy)){fx=-dx*2;fy=-dy*2;}if(!occupied(fx,fy))pixel(x+fx,y+fy,team===RED_TEAM?'#a93337':'#214ba4');}const fine=(p===player&&reconAiming())||(p!==player&&p.botClass==='recon'&&p.state==='holding'&&p.reconAim);for(let i=0;i<(fine?3:s.length);i++)pixel(x+s[i][0],y+s[i][1],i===0?'#f4c59b':i<3?team:'#303b40');if(fine){const g=p===player?reconGeometry():p.reconAim;pixel(g.sx+g.aimU,g.sy+g.aimV,'#303b40');pixel(g.sx+g.aimU*2,g.sy+g.aimV*2,'#303b40');}if(p!==player&&p.botClass!=='infantry'&&p.botClass)pixel(x,y-4,p.botClass==='recon'?'#ffdf8a':'#c7a3f4');drawInjuryBar(p);drawExpression(p);}
+function drawInjuryBar(p){
+ if(renderScale<4||p===player||!alive(p)||p.hp>=HEALTH.max||p.hp<=0)return;
+ const x=Math.round((p.x-1.5-cam.x)*renderScale),y=Math.round((p.y+4.1-cam.y)*renderScale),w=Math.round(3*renderScale),h=Math.max(1,Math.round(renderScale*.35));
+ ctx.fillStyle='#26332b';ctx.fillRect(x,y,w,h);
+ ctx.fillStyle=p.hp>67?'#a8d58c':p.hp>34?'#e3c16f':'#e77f76';ctx.fillRect(x,y,Math.max(1,Math.round(w*p.hp/HEALTH.max)),h);
+}
+function drawExpression(p){
+ if(renderScale<4||!alive(p)||!p.expression)return;
+ const e=p.expression,x=p.x,y=p.y;
+ // Three pixels: a short startled flick rather than a persistent status icon.
+ if(simTime<e.alertUntil){const hop=e.alertUntil-simTime>.65?1:0,col='#e95a50';pixel(x+2,y-7-hop,col);pixel(x+2,y-6-hop,col);pixel(x+2,y-4-hop,col);return;}
+ // Two rising, irregular little wisps, independent of map or team state.
+ if(simTime<e.smokeUntil&&e.smokeAt>=0){const t=clamp((simTime-e.smokeAt)/1.35,0,1),lift=Math.floor(t*3),wiggle=Math.floor(t*6)%2,ink='rgba(223,225,211,'+(1-t*.7).toFixed(2)+')',shade='rgba(151,164,153,'+(1-t*.75).toFixed(2)+')';
+  pixel(x-2+wiggle,y-5-lift,shade);pixel(x-3+wiggle,y-6-lift,ink);pixel(x-2+wiggle,y-7-lift,ink);pixel(x+1-wiggle,y-6-lift,shade);pixel(x+2-wiggle,y-7-lift,ink);
+ }
+}
 function updateStaminaUI(){const pct=Math.round(stamina*100),label=exhausted?'Exhausted':sprinting?'Sprinting':'Stamina';document.getElementById('staminaLabel').textContent=label;document.getElementById('staminaFill').style.width=`${pct}%`;const meter=document.getElementById('staminaMeter');meter.classList.toggle('low',pct<=25);meter.classList.toggle('empty',exhausted);if(pct!==lastStaminaPercent){lastStaminaPercent=pct;document.getElementById('staminaPercent').textContent=`${pct}%`;meter.setAttribute('aria-valuenow',pct);}}
 function ringPixels(p,r,color,dashed=false){
  if(p.x+r<cam.x||p.y+r<cam.y||p.x-r>cam.x+viewW||p.y-r>cam.y+viewH)return;
