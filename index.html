@@ -611,12 +611,20 @@ function drawFallenBodies(){
    ctx.globalAlpha=previous??1;
  }
 }
-function drawCharacter(p,team){let x=p.x,y=p.y,s=sprites[p.d],moving=p===player?gaitMoving:p.gaitMoving,distance=p===player?gaitDistance:p.gaitDistance,direction=p===player?gaitDirection:p.gaitDirection;if(moving){const [dx,dy]=dirs[direction],length=Math.hypot(dx,dy),side=Math.floor(distance/1.8)%2===0?1:-1;let fx=Math.round((-dx-side*dy*.8)/length),fy=Math.round((-dy+side*dx*.8)/length);const occupied=(a,b)=>s.some(o=>o[0]===a&&o[1]===b);if(occupied(fx,fy)){fx=Math.round((-2*dx-side*dy*.8)/length);fy=Math.round((-2*dy+side*dx*.8)/length);}if(occupied(fx,fy)){fx=-dx*2;fy=-dy*2;}if(!occupied(fx,fy))pixel(x+fx,y+fy,team===RED_TEAM?'#a93337':'#214ba4');}const fine=(p===player&&reconAiming())||(p!==player&&p.botClass==='recon'&&p.state==='holding'&&p.reconAim);for(let i=0;i<(fine?3:s.length);i++)pixel(x+s[i][0],y+s[i][1],i===0?'#f4c59b':i<3?team:'#303b40');if(fine){const g=p===player?reconGeometry():p.reconAim;pixel(g.sx+g.aimU,g.sy+g.aimV,'#303b40');pixel(g.sx+g.aimU*2,g.sy+g.aimV*2,'#303b40');}if(p!==player&&p.botClass!=='infantry'&&p.botClass)pixel(x,y-4,p.botClass==='recon'?'#ffdf8a':'#c7a3f4');drawInjuryBar(p);drawExpression(p);}
-function drawInjuryBar(p){
+function drawCharacter(p,team){let x=p.x,y=p.y,s=sprites[p.d],moving=p===player?gaitMoving:p.gaitMoving,distance=p===player?gaitDistance:p.gaitDistance,direction=p===player?gaitDirection:p.gaitDirection;if(moving){const [dx,dy]=dirs[direction],length=Math.hypot(dx,dy),side=Math.floor(distance/1.8)%2===0?1:-1;let fx=Math.round((-dx-side*dy*.8)/length),fy=Math.round((-dy+side*dx*.8)/length);const occupied=(a,b)=>s.some(o=>o[0]===a&&o[1]===b);if(occupied(fx,fy)){fx=Math.round((-2*dx-side*dy*.8)/length);fy=Math.round((-2*dy+side*dx*.8)/length);}if(occupied(fx,fy)){fx=-dx*2;fy=-dy*2;}if(!occupied(fx,fy))pixel(x+fx,y+fy,team===RED_TEAM?'#a93337':'#214ba4');}const fine=(p===player&&reconAiming())||(p!==player&&p.botClass==='recon'&&p.state==='holding'&&p.reconAim);for(let i=0;i<(fine?3:s.length);i++)pixel(x+s[i][0],y+s[i][1],i===0?'#f4c59b':i<3?team:'#303b40');if(fine){const g=p===player?reconGeometry():p.reconAim;pixel(g.sx+g.aimU,g.sy+g.aimV,'#303b40');pixel(g.sx+g.aimU*2,g.sy+g.aimV*2,'#303b40');}if(p!==player&&p.botClass!=='infantry'&&p.botClass)pixel(x,y-4,p.botClass==='recon'?'#ffdf8a':'#c7a3f4');drawInjuryHearts(p);drawExpression(p);}
+// Three tiny pixel hearts, each representing one third of the shared health pool.
+const HEART_MASK=['.#.#.','#####','#####','.###.','..#..'];
+function drawInjuryHearts(p){
  if(renderScale<4||p===player||!alive(p)||p.hp>=HEALTH.max||p.hp<=0)return;
- const x=Math.round((p.x-1.5-cam.x)*renderScale),y=Math.round((p.y+4.1-cam.y)*renderScale),w=Math.round(3*renderScale),h=Math.max(1,Math.round(renderScale*.35));
- ctx.fillStyle='#26332b';ctx.fillRect(x,y,w,h);
- ctx.fillStyle=p.hp>67?'#a8d58c':p.hp>34?'#e3c16f':'#e77f76';ctx.fillRect(x,y,Math.max(1,Math.round(w*p.hp/HEALTH.max)),h);
+ const unit=Math.max(1,Math.floor(renderScale/4)),width=17*unit;
+ const x=Math.round((p.x-cam.x)*renderScale-width/2),y=Math.round((p.y+4.1-cam.y)*renderScale),health=p.hp/HEALTH.max*3;
+ for(let i=0;i<3;i++){
+   const fraction=clamp(health-i,0,1),filled=fraction>0?Math.max(1,Math.round(fraction*5)):0;
+   for(let row=0;row<HEART_MASK.length;row++)for(let col=0;col<5;col++)if(HEART_MASK[row][col]==='#'){
+     ctx.fillStyle=col<filled?(row===0?'#ffc1a7':'#ed7776'):'#493f3d';
+     ctx.fillRect(x+(i*6+col)*unit,y+row*unit,unit,unit);
+   }
+ }
 }
 function drawExpression(p){
  if(renderScale<4||!alive(p)||!p.expression)return;
