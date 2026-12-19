@@ -245,7 +245,7 @@ function updateMortar(){
  if(mortar.phase==='firing'){
    if(!crewReady())cancelMortar('Crew interrupted.');
    else if(simTime-mortar.started>=MORTAR.fireTime-1e-8){
-     const p=mortar.target;mortarShells.push({...p,team:player.team,launched:simTime,impactAt:simTime+MORTAR.flightTime});
+     const p=mortar.target;mortarShells.push({...p,fromX:player.x+4,fromY:player.y-1,team:player.team,launched:simTime,impactAt:simTime+MORTAR.flightTime});
      mortar.cooldownUntil=simTime+MORTAR.reloadTime;releaseCrew();mortar.phase='idle';mortar.target=null;syncMortarView();say('Round launched. Impact in '+MORTAR.flightTime+'s.');
    }
  }
@@ -317,8 +317,44 @@ function drawMortarTarget(p,color,dashed=false){
  ringPixels(p,MORTAR.radius,color,dashed);ringPixels(p,MORTAR.falloff,color,true);
  const x=Math.round(p.x),y=Math.round(p.y);for(const o of [-3,-2,2,3]){pixel(x+o,y,color);pixel(x,y+o,color);}pixel(x,y,color);
 }
+// Exaggerated screen-space height for the pixel-art flight, independent of damage or gameplay.
+function mortarFlightPose(s,t){
+ t=clamp(t,0,1);
+ const distance=Math.hypot(s.x-s.fromX,s.y-s.fromY),peak=clamp(18+distance*.095,18,34);
+ const x=s.fromX+(s.x-s.fromX)*t,y=s.fromY+(s.y-s.fromY)*t,z=4*t*(1-t)*peak;
+ return {x,y,z,screenY:y-z};
+}
+function mortarFlightProgress(s){return clamp((simTime-s.launched)/(s.impactAt-s.launched),0,1);}
+function drawMortarShadow(s){
+ const t=mortarFlightProgress(s),p=mortarFlightPose(s,t),fade=clamp(.45-p.z*.009,.13,.45);
+ const ink='rgba(17,28,25,'+fade.toFixed(2)+')';
+ pixel(p.x-1,p.y,ink);pixel(p.x,p.y,ink);pixel(p.x+1,p.y,ink);
+ if(p.z<12){pixel(p.x,p.y-1,ink);pixel(p.x,p.y+1,ink);}
+}
+function drawMortarAirborne(){
+ for(const s of mortarShells){
+   const t=mortarFlightProgress(s),p=mortarFlightPose(s,t);
+   // The trail traces earlier airborne positions, never the ground path.
+   for(let i=7;i>=1;i--){
+     const past=t-i*.022;if(past<0)continue;
+     const q=mortarFlightPose(s,past),opacity=(1-i/8)*.55;
+     pixel(q.x,q.screenY,'rgba(255,228,166,'+opacity.toFixed(2)+')');
+     if(i<=2)pixel(q.x,q.screenY+1,'rgba(211,218,203,.36)');
+   }
+   // A small outlined shell with its highlight on the same side throughout flight.
+   pixel(p.x,p.screenY-1,'#323a3d');
+   pixel(p.x-1,p.screenY,'#323a3d');pixel(p.x,p.screenY,'#ffe8ad');pixel(p.x+1,p.screenY,'#bca577');
+   pixel(p.x,p.screenY+1,'#525d57');
+   // Muzzle flash and dissipating dust at the stored launch position.
+   if(t<.10){
+     const u=t/.10,r=1+u*4;
+     if(u<.35){pixel(s.fromX,s.fromY,'#fff6c4');pixel(s.fromX-1,s.fromY,'#ffb95c');pixel(s.fromX+1,s.fromY,'#ffb95c');pixel(s.fromX,s.fromY-1,'#ffb95c');}
+     for(let i=0;i<6;i++){const a=i*Math.PI/3;pixel(s.fromX+Math.cos(a)*r,s.fromY+Math.sin(a)*r,'rgba(222,215,182,'+(.5*(1-u)).toFixed(2)+')');}
+   }
+ }
+}
 function drawMortarGround(){
- for(const s of mortarShells){const color=Math.floor(simTime*5)%2===0?'#ff684d':'#ffd98b';drawMortarTarget(s,color);}
+ for(const s of mortarShells){const color=Math.floor(simTime*5)%2===0?'#ff684d':'#ffd98b';drawMortarTarget(s,color);drawMortarShadow(s);}
  for(const e of mortarEffects){const t=clamp((simTime-e.started)/.75,0,1),r=Math.max(1,Math.round(MORTAR.radius*(.35+.65*t)));ringPixels(e,r,'#ffaf55');ringPixels(e,Math.max(1,r-2),'#ffe0a0');for(let k=0;k<12;k++){const a=k*Math.PI/6,d=r*(.7+(k%3)*.15);pixel(Math.round(e.x+Math.cos(a)*d),Math.round(e.y+Math.sin(a)*d),'#ffc16e');}if(t<.3)for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++)if(x*x+y*y<7)pixel(e.x+x,e.y+y,'#fff4b0');}
 }
 function drawMortarCrew(){
@@ -330,11 +366,11 @@ function drawMortarCrew(){
    const elapsed=simTime-mortar.started,frame=Math.floor(elapsed*8),c=elapsed<2?'#abc0a4':elapsed<4?'#d6c790':'#f9d37d';const bx=x+2,by=y+2;
    // A tiny animated support object, crew loading motion and launch flash.
    pixel(bx,by,'#2e4241');pixel(bx+1,by,'#2e4241');pixel(bx+1,by-1,c);pixel(bx+1,by-2,'#7e8d84');pixel(bx+2,by-3,c);
-   if(elapsed<4){pixel(bx+(frame%2),by-3-(frame%3),c);}else{const rise=1+Math.floor((elapsed-4)*6);pixel(bx+2,by-3-rise,'#ffe5a1');if(frame%2===0)pixel(bx+2,by-2,'#ff9b57');}
+   if(elapsed<4){pixel(bx+(frame%2),by-3-(frame%3),c);}else{pixel(bx+2,by-3,frame%2===0?'#ffe5a1':'#d4ae65');if(frame%2===0)pixel(bx+2,by-2,'#ff9b57');}
    if(mortar.target)drawMortarTarget(mortar.target,'#e6cf88');
  }
 }
-function render(){updateStaminaUI();updateMortarUI();ctx.imageSmoothingEnabled=false;const sx=Math.floor(cam.x),sy=Math.floor(cam.y),sw=Math.min(W-sx,Math.ceil(viewW+cam.x-sx)),sh=Math.min(H-sy,Math.ceil(viewH+cam.y-sy));ctx.drawImage(map,sx,sy,sw,sh,Math.round((sx-cam.x)*renderScale),Math.round((sy-cam.y)*renderScale),sw*renderScale,sh*renderScale);drawMortarGround();visibleBots=0;if(populationEnabled){for(const b of bots){if(!alive(b)||b.x<cam.x-4||b.y<cam.y-4||b.x>cam.x+viewW+4||b.y>cam.y+viewH+4)continue;drawCharacter(b,b.team);visibleBots++;}}else{for(let t of targets){if(t.downUntil>simTime){pixel(t.x,t.y,'#a26752');continue}drawCharacter(t,RED_TEAM);}}if(alive(player))drawCharacter(player,BLUE_TEAM);drawMortarCrew();for(let b of bullets){pixel(b.x,b.y,b.team===RED_TEAM?'#ff9384':'#a9e7ff');pixel(b.x-b.vx*.012,b.y-b.vy*.012,b.team===RED_TEAM?'#e56f57':'#72bedb');}for(let s of sparks)pixel(s.x,s.y,s.color);document.getElementById('position').textContent=`X ${Math.round(player.x)} · Y ${Math.round(player.y)}`;mc.imageSmoothingEnabled=false;mc.drawImage(map,0,0,mini.width,mini.height);const mx=mini.width/W,my=mini.height/H;if(populationEnabled){for(const b of bots){if(!alive(b))continue;mc.fillStyle=b.team;mc.fillRect(clamp(Math.round(b.x*mx),0,mini.width-1),clamp(Math.round(b.y*my),0,mini.height-1),1,1);}}for(const s of mortarShells){mc.strokeStyle='#ff866c';mc.strokeRect((s.x-MORTAR.radius)*mx,(s.y-MORTAR.radius)*my,MORTAR.radius*2*mx,MORTAR.radius*2*my);}mc.strokeStyle='#f3f3e7';mc.lineWidth=.75;mc.strokeRect(cam.x*mx,cam.y*my,viewW*mx,viewH*my);mc.fillStyle='#ffffff';mc.fillRect(Math.round(player.x*mx)-1,Math.round(player.y*my)-1,3,3);mc.fillStyle='#2264f0';mc.fillRect(Math.round(player.x*mx),Math.round(player.y*my),1,1);}
+function render(){updateStaminaUI();updateMortarUI();ctx.imageSmoothingEnabled=false;const sx=Math.floor(cam.x),sy=Math.floor(cam.y),sw=Math.min(W-sx,Math.ceil(viewW+cam.x-sx)),sh=Math.min(H-sy,Math.ceil(viewH+cam.y-sy));ctx.drawImage(map,sx,sy,sw,sh,Math.round((sx-cam.x)*renderScale),Math.round((sy-cam.y)*renderScale),sw*renderScale,sh*renderScale);drawMortarGround();visibleBots=0;if(populationEnabled){for(const b of bots){if(!alive(b)||b.x<cam.x-4||b.y<cam.y-4||b.x>cam.x+viewW+4||b.y>cam.y+viewH+4)continue;drawCharacter(b,b.team);visibleBots++;}}else{for(let t of targets){if(t.downUntil>simTime){pixel(t.x,t.y,'#a26752');continue}drawCharacter(t,RED_TEAM);}}if(alive(player))drawCharacter(player,BLUE_TEAM);drawMortarCrew();for(let b of bullets){pixel(b.x,b.y,b.team===RED_TEAM?'#ff9384':'#a9e7ff');pixel(b.x-b.vx*.012,b.y-b.vy*.012,b.team===RED_TEAM?'#e56f57':'#72bedb');}for(let s of sparks)pixel(s.x,s.y,s.color);drawMortarAirborne();document.getElementById('position').textContent=`X ${Math.round(player.x)} · Y ${Math.round(player.y)}`;mc.imageSmoothingEnabled=false;mc.drawImage(map,0,0,mini.width,mini.height);const mx=mini.width/W,my=mini.height/H;if(populationEnabled){for(const b of bots){if(!alive(b))continue;mc.fillStyle=b.team;mc.fillRect(clamp(Math.round(b.x*mx),0,mini.width-1),clamp(Math.round(b.y*my),0,mini.height-1),1,1);}}for(const s of mortarShells){mc.strokeStyle='#ff866c';mc.strokeRect((s.x-MORTAR.radius)*mx,(s.y-MORTAR.radius)*my,MORTAR.radius*2*mx,MORTAR.radius*2*my);}mc.strokeStyle='#f3f3e7';mc.lineWidth=.75;mc.strokeRect(cam.x*mx,cam.y*my,viewW*mx,viewH*my);mc.fillStyle='#ffffff';mc.fillRect(Math.round(player.x*mx)-1,Math.round(player.y*my)-1,3,3);mc.fillStyle='#2264f0';mc.fillRect(Math.round(player.x*mx),Math.round(player.y*my),1,1);}
 function loop(t){const raw=Math.max(0,(t-tPrev)/1000),dt=Math.min(.04,raw),started=performance.now();tPrev=t;simTime+=dt;advanceZoom(dt);update(dt);render();perfFrames++;perfElapsed+=Math.min(raw,.5);perfWork+=performance.now()-started;if(perfElapsed>=.5){document.getElementById('fps').textContent=Math.round(perfFrames/perfElapsed);document.getElementById('frameWork').textContent=(perfWork/perfFrames).toFixed(1);document.getElementById('visibleCount').textContent=visibleBots;if(populationEnabled){const active=bots.filter(alive);document.getElementById('botActions').textContent='Hold '+active.filter(b=>b.state==='holding').length+' · Move '+active.filter(b=>b.state==='moving').length+' · Regroup '+active.filter(b=>b.state==='regrouping'||b.state==='recovering').length+(active.some(b=>b.state==='assisting')?' · Crew 1':'')+(active.some(b=>b.state==='evading')?' · Evade '+active.filter(b=>b.state==='evading').length:'');}perfFrames=0;perfElapsed=0;perfWork=0;}requestAnimationFrame(loop);}requestAnimationFrame(loop);
 </script></body></html>
 
