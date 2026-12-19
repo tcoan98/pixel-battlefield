@@ -164,7 +164,7 @@ const BOT_CLASS_FOR_SLOT=['infantry','recon','infantry','infantry','mortar','inf
 const BOT_COUNT=20,BLUE_TEAM='#275fe8',RED_TEAM='#e5474a',SHOT_SPEED=110,SHOT_LIFE=.68,HIT_RADIUS=2.4,RESPAWN_TIME=1.8;let populationEnabled=true,bots=[],populationSeed=494935,visibleBots=0,perfFrames=0,perfElapsed=0,perfWork=0,playerOuts=0;
 // Mortar is a low-fidelity game ability. All distances are logical art pixels.
 const HEALTH={max:100,infantry:34,mortar:34,recon:50,reconCenter:100,centerRadius:.65};
-const FALL={duration:.36,lifetime:22,fade:3,limit:160};let fallenBodies=[];
+const FALL={duration:.36,lifetime:4,fade:.7,limit:160};let fallenBodies=[];
 const MORTAR={radius:8,sigma:4,falloff:20,fireTime:5,flightTime:2.5,reloadTime:15,crewDistance:7.5};
 let mortar={phase:'idle',helper:null,helperGoal:null,target:null,started:0,cooldownUntil:0},mortarShells=[],mortarEffects=[];
 // Fictional class balance, in game pixels and simulation seconds.
@@ -399,7 +399,7 @@ function advanceBotMortar(op){
 function mortarDamage(distance){if(distance<=MORTAR.radius)return HEALTH.mortar;if(distance>MORTAR.falloff)return 0;return Math.round(HEALTH.mortar*Math.exp(-.5*((distance-MORTAR.radius)/MORTAR.sigma)**2));}
 function detonateMortar(shell){
  const list=populationEnabled?[...bots,player]:[...targets,player];let hitCount=0;
- for(const t of list){if(t.downUntil!==0&&t.downUntil>simTime)continue;if(t.invulnerableUntil>simTime)continue;const damage=mortarDamage(Math.hypot(t.x-shell.x,t.y-shell.y));if(!damage)continue;
+ for(const t of list){if(!alive(t))continue;if(t.invulnerableUntil>simTime)continue;const damage=mortarDamage(Math.hypot(t.x-shell.x,t.y-shell.y));if(!damage)continue;
    const down=applyDamage(t,damage,{team:shell.team,isPlayer:shell.isPlayer,owner:shell.owner},'#ffe2a0');if(down){if(t.team!==shell.team)hitCount++;}else if(t!==player&&populationEnabled)t.pressure=Math.min(4,t.pressure+1.1);
  }
  mortarEffects.push({x:shell.x,y:shell.y,isPlayer:shell.isPlayer,started:simTime,until:simTime+.75});if(shell.isPlayer&&alive(player))say(hitCount?'Mortar impact · '+hitCount+' enemy tagged.':'Mortar impact.');}
@@ -567,12 +567,29 @@ function updateExpressions(){
    e.closeCharacter=near;
  }
 }
-function tagEntity(t,shot){recordFall(t,shot);t.hp=0;if(t===mortar.helper||t===player)cancelMortar();if(t.assistingBot)cancelBotMortar(t.assistingBot);if(t.mortarTask?.phase!=='idle'&&t.mortarTask)cancelBotMortar(t);if(populationEnabled){t.downUntil=simTime+RESPAWN_TIME;t.gaitMoving=false;t.vx=0;t.vy=0;for(const ally of bots){if(ally!==t&&alive(ally)&&ally.team===t.team){const d=Math.hypot(ally.x-t.x,ally.y-t.y);if(d<20)ally.pressure=Math.min(4,ally.pressure+.65*(1-d/25));}}if(shot.isPlayer&&t.team!==player.team){hits++;document.getElementById('hits').textContent=hits;}if(t===player){playerOuts++;document.getElementById('outs').textContent=playerOuts;gaitMoving=false;sprinting=false;fireHeld=false;say('Tagged! Respawning…',RESPAWN_TIME*1000);}}else{t.downUntil=simTime+1.4;hits++;document.getElementById('hits').textContent=hits;}sparks.push({x:t.x,y:t.y,ttl:.22,color:shot.team===RED_TEAM?'#f97a67':'#76c6f2'});}
+// Eliminated units immediately leave every active bot's target memory.
+function forgetEliminatedTarget(t){
+ for(const b of bots){
+   if(!alive(b))continue;
+   if(b.trackedTarget===t){
+     b.trackedTarget=null;b.observation=null;b.observeAt=0;b.targetLockUntil=0;b.reconAim=null;
+     if(b.state==='holding'&&b.localGoal){b.localGoal=null;b.moveDirection=null;b.path=[];b.pathTarget=null;b.pathAt=0;}
+     b.thinkAt=Math.min(b.thinkAt??simTime,simTime);
+   }
+   // A bot crew can abandon an unlaunched shot if its intended area now contains only fallen units.
+   const task=b.mortarTask,p=task?.target;
+   if(b.botClass==='mortar'&&task.phase==='firing'&&p&&t.team!==b.team&&Math.hypot(t.x-p.x,t.y-p.y)<=MORTAR.radius+MORTAR.sigma){
+     const otherLive=enemyCandidates(b).some(e=>targetable(e)&&Math.hypot(e.x-p.x,e.y-p.y)<=MORTAR.radius+MORTAR.sigma);
+     if(!otherLive)cancelBotMortar(b);
+   }
+ }
+}
+function tagEntity(t,shot){if(!alive(t))return;recordFall(t,shot);t.hp=0;if(t===mortar.helper||t===player)cancelMortar();if(t.assistingBot)cancelBotMortar(t.assistingBot);if(t.mortarTask?.phase!=='idle'&&t.mortarTask)cancelBotMortar(t);if(populationEnabled){t.downUntil=simTime+RESPAWN_TIME;t.gaitMoving=false;t.vx=0;t.vy=0;for(const ally of bots){if(ally!==t&&alive(ally)&&ally.team===t.team){const d=Math.hypot(ally.x-t.x,ally.y-t.y);if(d<20)ally.pressure=Math.min(4,ally.pressure+.65*(1-d/25));}}if(shot.isPlayer&&t.team!==player.team){hits++;document.getElementById('hits').textContent=hits;}if(t===player){playerOuts++;document.getElementById('outs').textContent=playerOuts;gaitMoving=false;sprinting=false;fireHeld=false;say('Tagged! Respawning…',RESPAWN_TIME*1000);}}else{t.downUntil=simTime+1.4;hits++;document.getElementById('hits').textContent=hits;}forgetEliminatedTarget(t);sparks.push({x:t.x,y:t.y,ttl:.22,color:shot.team===RED_TEAM?'#f97a67':'#76c6f2'});}
 function updateShots(dt){const entities=populationEnabled?[...bots,player]:targets;
  for(const b of bullets){const ox=b.x,oy=b.y,t=Math.min(dt,b.ttl);b.x+=b.vx*t;b.y+=b.vy*t;b.ttl-=t;const steps=Math.max(1,Math.ceil(Math.hypot(b.x-ox,b.y-oy)*2));let trailX=ox,trailY=oy;
  for(let i=1;i<=steps&&!b.done;i++){const xx=ox+(b.x-ox)*i/steps,yy=oy+(b.y-oy)*i/steps,ix=Math.round(xx),iy=Math.round(yy);if(!inMap(ix,iy)||terrain[index(ix,iy)]===2){b.done=true;break;}
   trailX=xx;trailY=yy;
-  for(const e of entities){if(populationEnabled){if(e===b.owner||e.team===b.team||!targetable(e))continue;}else if(e.downUntil>simTime)continue;const distance=Math.hypot(xx-e.x,yy-e.y);if(distance<HIT_RADIUS){b.done=true;applyDamage(e,bulletDamage(b,e,xx,yy),b);break;}if(distance<5.7&&!b.near.has(e)){b.near.add(e);noteExpression(e,.8);if(populationEnabled&&e!==player)e.pressure=Math.min(4,e.pressure+.85);}}}
+  for(const e of entities){if(populationEnabled){if(e===b.owner||e.team===b.team||!targetable(e))continue;}else if(!alive(e))continue;const distance=Math.hypot(xx-e.x,yy-e.y);if(distance<HIT_RADIUS){b.done=true;applyDamage(e,bulletDamage(b,e,xx,yy),b);break;}if(distance<5.7&&!b.near.has(e)){b.near.add(e);noteExpression(e,.8);if(populationEnabled&&e!==player)e.pressure=Math.min(4,e.pressure+.85);}}}
   if(b.trail){b.trail.x=trailX;b.trail.y=trailY;if(b.done||b.ttl<=1e-8)b.trail.finishedAt=simTime;}
  }
  reconTrails=reconTrails.filter(t=>t.finishedAt===null||simTime-t.finishedAt<RECON.trailFade);
