@@ -21,17 +21,58 @@ function oval(cx,cy,rx,ry,color,block=0){g.fillStyle=color;for(let y=Math.max(3,
 function fieldBorder(palette){cover(0,0,W,3,palette);cover(0,H-3,W,3,palette);cover(0,3,3,H-6,palette);cover(W-3,3,3,H-6,palette)}
 function scatterGround(count,colors,allowed=()=>true){for(let i=0;i<count;i++){const x=4+(rand()*(W-8)|0),y=4+(rand()*(H-8)|0);if(!allowed(x,y))continue;rect(x,y,1,1,colors[Math.floor(rand()*colors.length)]);}}
 function spaceFor(x,y,w,h,pad=0){if(x-pad<4||y-pad<4||x+w+pad>=W-4||y+h+pad>=H-4)return false;for(let yy=y-pad;yy<y+h+pad;yy++)for(let xx=x-pad;xx<x+w+pad;xx++)if(terrain[index(xx,yy)])return false;return true;}
+// Broad, solid landmarks use the same pixel grid and collision layer as small cover.
+function building(x,y,w,h,palette){
+ cover(x,y,w,h,palette);
+ const [dark,top,light]=palette,roofY=y+Math.floor(h*.48);
+ rect(x+3,roofY,w-6,2,dark);rect(x+3,roofY+2,w-6,1,light);
+ for(let i=x+7;i<x+w-7;i+=13){rect(i,y+5,6,4,dark);rect(i+1,y+5,4,2,light);}
+ rect(x+2,y+h-4,w-4,2,dark);
+}
+const FOREST_STONE=['#456044','#627262','#899077','#a4af91','#73846c'];
+const SAND_STONE=['#aa875c','#bf915f','#d8a66e','#efd09a','#c69b69'];
+const OASIS_STONE=['#8c875d','#a19467','#c5b57a','#dcd29a','#a9ab73'];
+function landform(cx,cy,rx,ry,palette,phase=0,flip=0){
+ const [shadow,edge,top,light,strata]=palette;
+ for(let y=Math.max(3,Math.floor(cy-ry*1.25));y<=Math.min(H-4,Math.ceil(cy+ry*1.25));y++)for(let x=Math.max(3,Math.floor(cx-rx*1.25));x<=Math.min(W-4,Math.ceil(cx+rx*1.25));x++){
+   const nx=(x-cx)/rx,ny=(y-cy)/ry,a=Math.atan2(ny,nx)+flip,rad=Math.hypot(nx,ny),outline=1+.11*Math.sin(a*3+phase)+.07*Math.sin(a*5-phase)+.04*Math.cos(a*8+phase);
+   const q=rad/outline;if(q>1.08)continue;
+   if(q>1){if(nx+ny>.1)rect(x,y,1,1,shadow);continue;}
+   terrain[index(x,y)]=2;
+   const lit=nx+ny<-.22;
+   let color=q>.88?(lit?light:shadow):q>.72?(lit?top:edge):q>.66?strata:top;
+   if(q<.68&&((x*13+y*17+Math.floor(phase*11))%37===0))color=strata;
+   rect(x,y,1,1,color);
+ }
+}
+function pairedLandform(x,y,rx,ry,palette,phase=0){landform(x,y,rx,ry,palette,phase);landform(W-1-x,H-1-y,rx,ry,palette,phase,Math.PI);}
+function pathDistance(x,y,paths){
+ let d=Infinity;
+ for(const path of paths)for(let i=1;i<path.length;i++){const a=path[i-1],b=path[i],dx=b[0]-a[0],dy=b[1]-a[1],t=clamp(((x-a[0])*dx+(y-a[1])*dy)/(dx*dx+dy*dy||1),0,1);d=Math.min(d,(x-a[0]-dx*t)**2+(y-a[1]-dy*t)**2);}
+ return Math.sqrt(d);
+}
+function paintPaths(paths,width,outer,inner){
+ for(const [r,c] of [[width+2,outer],[width,inner]])for(const path of paths)for(let i=1;i<path.length;i++){const a=path[i-1],b=path[i],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])));for(let j=0;j<=n;j++)disk(Math.round(a[0]+(b[0]-a[0])*j/n),Math.round(a[1]+(b[1]-a[1])*j/n),r,c);}
+}
+function mirrorPath(path){return path.map(([x,y])=>[W-1-x,H-1-y]);}
 function makeArena(){
  rect(0,0,W,H,'#83b85e');
  for(const [x,y,rx,ry] of [[135,78,90,57],[300,160,151,72],[465,242,90,57],[135,245,88,45],[465,75,88,45],[300,26,150,18],[300,294,150,18]])oval(x,y,rx,ry,'#a7bd6f');
- scatterGround(5500,['#90be68','#7cad58']);
+ const road=[[73,160],[120,160],[183,113],[248,105],[300,93],[355,103],[416,151],[527,160]];
+ paintPaths([road,mirrorPath(road)],5,'#abc17d','#c4c18c');scatterGround(4000,['#90be68','#7cad58']);
  rect(7,10,65,H-20,'#79af91');rect(W-72,10,65,H-20,'#c5a07c');rect(71,10,1,H-20,'#b7dac1');rect(W-72,10,1,H-20,'#eed0b1');
  const pair=(x,y,w,h,p)=>{cover(x,y,w,h,p);cover(W-x-w,H-y-h,w,h,p)};
+ const buildings=(x,y,w,h,p)=>{building(x,y,w,h,p);building(W-x-w,H-y-h,w,h,p);};
+ // A central warehouse, separate yards and long freestanding walls leave distinct routes through the compound.
+ building(270,117,60,31,NEUTRAL);building(270,173,60,30,NEUTRAL);
+ buildings(185,49,59,45,WOOD);buildings(133,188,53,44,NEUTRAL);
+ buildings(231,243,41,39,YELLOW);
+ pair(117,104,68,5,NEUTRAL);pair(214,99,6,25,NEUTRAL);pair(174,158,6,28,WOOD);pair(192,235,35,5,NEUTRAL);
  for(const y of [36,112,188,260]){cover(79,y,4,23,BLUE);cover(W-83,H-y-23,4,23,RED);}
  const shapes=[[13,7,WOOD],[8,17,NEUTRAL],[18,6,WOOD],[7,19,YELLOW],[16,5,WOOD],[5,17,NEUTRAL],[5,13,NEUTRAL],[11,7,YELLOW],[6,5,YELLOW]];
- for(let n=0,placed=0;n<3200&&placed<71;n++){
+ for(let n=0,placed=0;n<2500&&placed<39;n++){
    const [w,h,p]=shapes[Math.floor(rand()*shapes.length)],x=91+(rand()*(W/2-99-w)|0),y=9+(rand()*(H-18-h)|0),mx=W-x-w,my=H-y-h;
-   if([H/3,2*H/3].some(c=>y<c+5&&y+h>c-5))continue;
+   if(pathDistance(x+w/2,y+h/2,[road,mirrorPath(road)])<Math.max(w,h)/2+5)continue;
    if(!spaceFor(x,y,w,h,6)||!spaceFor(mx,my,w,h,6))continue;pair(x,y,w,h,p);placed++;
  }
  fieldBorder(NEUTRAL);
@@ -39,13 +80,19 @@ function makeArena(){
 function forestTree(x,y,r){disk(x+1,y+1,r,'#426d3b');disk(x,y,r,'#245c38');disk(x-1,y-1,r-1,'#367d45');if(r>2)disk(x-1,y-2,1,'#68a653');disk(x,y,r>=4?2:1,'#2b663c',2);rect(x,y,1,1,'#5d513a');}
 function palm(x,y,r){disk(x+1,y+1,r,'#78974b');disk(x,y,1,'#927344',2);rect(x-2,y,5,1,'#277f56');rect(x,y-2,1,5,'#277f56');rect(x-1,y-1,3,3,'#429c60');rect(x,y,1,1,'#c2a05a');}
 function rock(x,y,r){disk(x+1,y+1,r,'#b28e5e');disk(x,y,r,'#8c8067',2);disk(x-1,y-1,Math.max(1,r-1),'#b0a187');rect(x-1,y-1,1,1,'#d7c4a0');}
-function forestTrail(x,y){const bend=10*Math.sin((x-W/2)*.021);return Math.min(Math.abs(y-(H*.18+bend)),Math.abs(y-(H*.5+bend)),Math.abs(y-(H*.82+bend)));}
 function makeForest(){
  rect(0,0,W,H,'#669b52');
  for(const [x,y,rx,ry,c] of [[145,78,78,58,'#5b8d49'],[455,242,78,58,'#5b8d49'],[138,245,72,58,'#73a85a'],[462,75,72,58,'#73a85a'],[300,160,48,36,'#92b969'],[235,93,45,40,'#5b8d49'],[365,227,45,40,'#5b8d49']])oval(x,y,rx,ry,c);
- for(let y=3;y<H-3;y++)for(let x=3;x<W-3;x++){const d=forestTrail(x,y);if(d<4.6)rect(x,y,1,1,'#a9b579');else if(d<5.5)rect(x,y,1,1,'#85ad65');}
- scatterGround(4750,['#76a75b','#5c914c','#8dbb69']);
- const positions=[];for(let i=0;i<17000&&positions.length<440;i++){const x=76+(rand()*(W/2-80)|0),y=7+(rand()*(H-14)|0),r=2+(rand()*3|0),mx=W-1-x,my=H-1-y;if(forestTrail(x,y)<r+4||forestTrail(mx,my)<r+4||((x-W/2)/1.3)**2+(y-H/2)**2<30**2)continue;if(positions.some(p=>{const gap=(r+p.r+1)**2;return (x-p.x)**2+(y-p.y)**2<gap||(mx-p.x)**2+(my-p.y)**2<gap;}))continue;positions.push({x,y,r});}
+ const north=[[4,57],[91,57],[145,32],[194,37],[242,38],[275,65],[324,77],[382,48],[441,46],[509,65],[595,65]];
+ const fork=[[4,160],[100,160],[155,150],[205,124],[245,111],[265,89],[275,65]];
+ const southFork=[[155,150],[211,178],[241,222],[267,249],[289,254]];
+ const paths=[north,mirrorPath(north),fork,mirrorPath(fork),southFork,mirrorPath(southFork)];
+ paintPaths(paths,4,'#85ad65','#a9b579');scatterGround(3900,['#76a75b','#5c914c','#8dbb69']);
+ landform(300,159,29,60,FOREST_STONE,1.3);
+ pairedLandform(202,78,47,22,FOREST_STONE,2.2);
+ pairedLandform(156,229,39,28,FOREST_STONE,.7);
+ pairedLandform(250,258,18,24,FOREST_STONE,1.6);
+ const positions=[];for(let i=0;i<17000&&positions.length<390;i++){const x=76+(rand()*(W/2-80)|0),y=7+(rand()*(H-14)|0),r=2+(rand()*3|0),mx=W-1-x,my=H-1-y;if(pathDistance(x,y,paths)<r+5||pathDistance(mx,my,paths)<r+5||!spaceFor(x-r,y-r,2*r+1,2*r+1,1)||!spaceFor(mx-r,my-r,2*r+1,2*r+1,1))continue;if(positions.some(p=>{const gap=(r+p.r+1)**2;return (x-p.x)**2+(y-p.y)**2<gap||(mx-p.x)**2+(my-p.y)**2<gap;}))continue;positions.push({x,y,r});}
  const trees=positions.flatMap(p=>[p,{x:W-1-p.x,y:H-1-p.y,r:p.r}]).sort((a,b)=>a.y-b.y);for(const p of trees)forestTree(p.x,p.y,p.r);fieldBorder(['#3b6240','#59834e','#83a96b']);
 }
 function desertBase(){
@@ -54,13 +101,43 @@ function desertBase(){
  for(let x=15;x<W-15;x++){const y=Math.round(83+14*Math.sin(x*.035)+5*Math.sin(x*.085));rect(x,y,1,1,'#d5ae73');rect(W-1-x,H-1-y,1,1,'#d5ae73');}
  scatterGround(4500,['#d9b57d','#efd1a0','#eccc93']);
 }
-function pairedRocks(items){for(const [x,y,r] of items){rock(x,y,r);rock(W-1-x,H-1-y,r);}}
-function makeDesert(){desertBase();pairedRocks([[92,42,3],[114,186,2],[135,271,3],[150,112,3],[174,57,2],[185,222,3],[212,143,3],[224,280,2],[244,76,2],[255,185,3],[275,40,3],[282,245,2],[96,126,2],[195,300,2],[268,124,3],[233,220,2]]);fieldBorder(['#9d835d','#c5a87a','#edcc95']);}
+function pairedRocks(items){for(const [x,y,r] of items){const mx=W-1-x,my=H-1-y;if(spaceFor(x-r,y-r,r*2+1,r*2+1,1)&&spaceFor(mx-r,my-r,r*2+1,r*2+1,1)){rock(x,y,r);rock(mx,my,r);}}}
+function makeDesert(){
+ desertBase();
+ // Two staggered mesas frame an open wash; smaller formations interrupt the outer routes.
+ const wash=[[4,166],[93,165],[143,141],[217,151],[280,159],[325,160],[382,168],[455,176],[510,153],[595,153]];
+ paintPaths([wash],8,'#e7c994','#efd29e');
+ pairedLandform(235,101,70,23,SAND_STONE,.9);pairedLandform(143,208,31,18,SAND_STONE,2.4);pairedLandform(278,42,24,11,SAND_STONE,1.5);
+ pairedRocks([[92,42,3],[114,186,2],[135,271,3],[150,112,3],[174,57,2],[185,222,3],[212,143,3],[224,280,2],[244,76,2],[255,185,3],[275,40,3],[282,245,2],[96,126,2],[195,300,2],[268,124,3],[233,220,2]]);
+ fieldBorder(['#9d835d','#c5a87a','#edcc95']);
+}
+function buildBridge(y){
+ let left=W,right=0;const h=12,top=y-Math.floor(h/2);
+ for(let yy=top;yy<top+h;yy++)for(let x=3;x<W-3;x++)if(terrain[index(x,yy)]===1){left=Math.min(left,x);right=Math.max(right,x);}
+ if(right<=left)return null;
+ left-=7;right+=7;const w=right-left+1;
+ mark(left,top,w,h,terrain,0);rect(left,top,w,h,'#926f4d');rect(left,top+2,w,h-4,'#c9ac79');
+ for(let x=left+2;x<right;x+=4)rect(x,top+2,1,h-4,'#b09261');rect(left,top,w,1,'#f2d4a0');rect(left,top+h-1,w,1,'#785b43');
+ return {x:left,y:top,w,h};
+}
 function makeOasis(){
- desertBase();oval(300,160,106,93,'#a6b975');oval(300,160,87,76,'#84b75c');oval(300,160,48,51,'#e8cf8b');oval(300,160,44,47,'#39a9b8',1);oval(299,159,37,40,'#2a9baa',1);
+ desertBase();
+ const lakes=[[300,160,39,67],[280,104,25,43],[319,215,25,43]];
+ for(const [x,y,rx,ry] of lakes)oval(x,y,rx+29,ry+24,'#a6b975');
+ for(const [x,y,rx,ry] of lakes)oval(x,y,rx+18,ry+14,'#84b75c');
+ for(const [x,y,rx,ry] of lakes)oval(x,y,rx+5,ry+5,'#e8cf8b');
+ for(const [x,y,rx,ry] of lakes)oval(x,y,rx,ry,'#39a9b8',1);
+ for(const [x,y,rx,ry] of lakes)oval(x,y,rx-5,ry-5,'#2a9baa',1);
  oval(150,70,48,27,'#b5bd79');oval(450,250,48,27,'#b5bd79');oval(145,250,42,30,'#b5bd79');oval(455,70,42,30,'#b5bd79');
- for(let i=0;i<560;i++){const x=255+(rand()*90|0),y=112+(rand()*96|0);if(terrain[index(x,y)]===1&&rand()<.4)rect(x,y,1,1,'#69c4c8');}
- const palms=[];for(let i=0;i<7000&&palms.length<84;i++){const x=86+(rand()*(W/2-90)|0),y=13+(rand()*(H-26)|0),mx=W-1-x,my=H-1-y,dist=Math.hypot((x-300)/1.12,y-160),grove=Math.min(Math.hypot(x-150,y-70),Math.hypot(x-145,y-250));if((dist<53||dist>98)&&grove>40)continue;if(!spaceFor(x-2,y-2,5,5,0)||!spaceFor(mx-2,my-2,5,5,0)||palms.some(p=>(x-p.x)**2+(y-p.y)**2<45||(mx-p.x)**2+(my-p.y)**2<45))continue;palms.push({x,y});}
+ for(let i=0;i<1100;i++){const x=238+(rand()*123|0),y=55+(rand()*211|0);if(terrain[index(x,y)]===1&&rand()<.4)rect(x,y,1,1,'#69c4c8');}
+ pairedLandform(187,100,37,21,OASIS_STONE,2.4);pairedLandform(215,254,29,19,OASIS_STONE,1.7);
+ const bridges=[buildBridge(104),buildBridge(215)].filter(Boolean),palms=[];
+ for(let i=0;i<9000&&palms.length<92;i++){const x=86+(rand()*(W/2-90)|0),y=13+(rand()*(H-26)|0),mx=W-1-x,my=H-1-y;
+   const shore=Math.min(...lakes.map(([cx,cy,rx,ry])=>Math.abs(Math.hypot((x-cx)/rx,(y-cy)/ry)-1)*Math.min(rx,ry)));
+   const grove=Math.min(Math.hypot(x-150,y-70),Math.hypot(x-145,y-250));
+   if(shore>26&&grove>36)continue;
+   if(bridges.some(p=>[ [x,y],[mx,my] ].some(([xx,yy])=>xx>=p.x-6&&xx<=p.x+p.w+6&&yy>=p.y-5&&yy<=p.y+p.h+5)))continue;
+   if(!spaceFor(x-2,y-2,5,5,0)||!spaceFor(mx-2,my-2,5,5,0)||palms.some(p=>(x-p.x)**2+(y-p.y)**2<45||(mx-p.x)**2+(my-p.y)**2<45))continue;palms.push({x,y});}
  const all=palms.flatMap(p=>[p,{x:W-1-p.x,y:H-1-p.y}]).sort((a,b)=>a.y-b.y);for(const p of all)palm(p.x,p.y,3);
  pairedRocks([[92,42,2],[105,200,3],[132,145,3],[172,174,2],[190,42,2],[213,275,3],[263,49,2],[275,284,3]]);fieldBorder(['#9b805c','#c5a87a','#edcc95']);
 }
@@ -112,9 +189,12 @@ function alive(p){return p.downUntil===0}
 function targetable(p){return alive(p)&&simTime>=p.invulnerableUntil}
 function resetEntity(p,x,y,d){const q=nearest(x,y);Object.assign(p,q,{d,vx:0,vy:0,downUntil:0,invulnerableUntil:simTime+.7,gaitMoving:false,hp:100,rifle:freshInfantryMagazine()});}
 // Three positional groups per team. Position slots stay reserved even while a bot respawns.
-const LANE_Y=[[8,Math.floor(H/3)-2],[Math.floor(H/3)+1,Math.floor(2*H/3)-2],[Math.floor(2*H/3)+1,H-8]],LANE_FOR_SLOT=[0,0,0,1,1,1,1,2,2,2],HOLD_RADIUS=5,ARRIVAL=2.25;
+// West-side route approaches; east-side approaches are their rotated counterparts.
+const MAP_ROUTES={arena:[[286,64],[281,160],[286,238]],forest:[[282,65],[254,148],[282,248]],desert:[[283,57],[282,160],[273,257]],oasis:[[279,103],[254,161],[282,221]]};
+function routeFor(b){const blue=b.team===BLUE_TEAM,r=MAP_ROUTES[currentMap][blue?b.lane:2-b.lane];return {x:r[0],y:blue?r[1]:H-1-r[1]};}
+const LANE_FOR_SLOT=[0,0,0,1,1,1,1,2,2,2],HOLD_RADIUS=7,ARRIVAL=2.25;
 let positionCandidates=[];
-function rebuildPositions(){positionCandidates=navPoints.map((p,i)=>{let nearby=0;for(const [dx,dy] of dirs)for(const distance of [3,6]){const xx=Math.round(p.x+dx*distance),yy=Math.round(p.y+dy*distance);if(inMap(xx,yy)&&terrain[index(xx,yy)]===2)nearby++;}let shieldBlue=0,shieldRed=0;for(let yy=-1;yy<=1;yy++){for(let d=2;d<=8;d++){if(inMap(p.x+d,p.y+yy)&&terrain[index(p.x+d,p.y+yy)]===2){shieldBlue++;break;}}for(let d=2;d<=8;d++){if(inMap(p.x-d,p.y+yy)&&terrain[index(p.x-d,p.y+yy)]===2){shieldRed++;break;}}}return {...p,i,nearby,shieldBlue,shieldRed};}).filter(p=>navOpen[p.i]&&navEdges[p.i].length>=3&&p.x>=W/2-105&&p.x<=W/2+105);}
+function rebuildPositions(){positionCandidates=navPoints.map((p,i)=>{let nearby=0;for(const [dx,dy] of dirs)for(const distance of [3,6]){const xx=Math.round(p.x+dx*distance),yy=Math.round(p.y+dy*distance);if(inMap(xx,yy)&&terrain[index(xx,yy)]===2)nearby++;}let shieldBlue=0,shieldRed=0;for(let yy=-1;yy<=1;yy++){for(let d=2;d<=8;d++){if(inMap(p.x+d,p.y+yy)&&terrain[index(p.x+d,p.y+yy)]===2){shieldBlue++;break;}}for(let d=2;d<=8;d++){if(inMap(p.x-d,p.y+yy)&&terrain[index(p.x-d,p.y+yy)]===2){shieldRed++;break;}}}let structure=0;for(const [dx,dy] of dirs)for(const d of [10,18]){const x=p.x+dx*d,y=p.y+dy*d;if(inMap(x,y)&&terrain[index(x,y)]===2)structure++;}return {...p,i,nearby,shieldBlue,shieldRed,structure};}).filter(p=>navOpen[p.i]&&navEdges[p.i].length>=3&&p.x>=W/2-145&&p.x<=W/2+145);}
 rebuildPositions();
 let teamPlans={};
 const BOT_PROFILES={
@@ -126,30 +206,30 @@ const BOT_PROFILES={
 const PROFILE_NAMES=['cautious','aggressive','supportive','opportunistic'];
 function setupTeamPlans(){teamPlans={};teamPlans[BLUE_TEAM]={focus:1,reviewAt:simTime+7,turn:0,pending:null,groupOrders:0};teamPlans[RED_TEAM]={focus:0,reviewAt:simTime+8,turn:0,pending:null,groupOrders:0}}
 function enemyCandidates(b){return [...bots,player].filter(t=>t!==b&&t.team!==b.team&&alive(t))}
-function choosePosition(b,rotate=false){const blue=b.team===BLUE_TEAM,plan=teamPlans[b.team],lane=b.lane,[lo,hi]=LANE_Y[lane],preferredY=Math.round(H*(.10+.80*b.slot/9))+(rotate?((plan.turn%3)-1)*9:0),front=W/2-(lane===plan.focus?18:lane===(plan.focus+1)%3?35:50)-(b.botClass==='recon'?25:b.botClass==='mortar'?53:0),preferredX=blue?front:W-front,old=b.anchor;let best=null,score=Infinity;
+function choosePosition(b,rotate=false,changedRoute=false){const blue=b.team===BLUE_TEAM,plan=teamPlans[b.team],lane=b.lane,route=routeFor(b),lo=Math.max(8,route.y-56),hi=Math.min(H-8,route.y+56),originalLane=LANE_FOR_SLOT[b.slot],offset=b.slot-[1,4.5,8][originalLane],preferredY=clamp(route.y+offset*13+(rotate?((plan.turn%3)-1)*11:0),lo,hi),push=rotate&&b.botClass==='infantry'&&lane===plan.focus&&plan.turn%2===0?18:0,rawFront=route.x-(lane===plan.focus?0:6)-(b.slot%3)*8-(b.botClass==='recon'?25:b.botClass==='mortar'?43:0)+push,front=b.botClass==='mortar'?Math.max(W/2-86,rawFront):b.botClass==='recon'?Math.max(W/2-82,rawFront):rawFront,preferredX=blue?front:W-front,old=b.anchor;let best=null,score=Infinity;
  const teammates=bots.filter(t=>t!==b&&t.team===b.team&&t.anchor),enemies=enemyCandidates(b);
- for(const p of positionCandidates){if(p.y<lo||p.y>hi||(blue?p.x>W/2-5:p.x<W/2+5)||Math.abs(p.y-preferredY)>48||Math.abs(p.x-preferredX)>70)continue;if(rotate&&old&&Math.hypot(p.x-old.x,p.y-old.y)<9)continue;let spacing=0,overlap=false;for(const mate of teammates){const d=Math.hypot(p.x-mate.anchor.x,p.y-mate.anchor.y);if(d<7){overlap=true;break;}if(d<13)spacing+=(13-d)*.7;}if(overlap)continue;
-  let shotBonus=0;if(rotate){let nearestOpponent=null,ed=Infinity;for(const t of enemies){const d=Math.hypot(t.x-p.x,t.y-p.y);if(d<ed){ed=d;nearestOpponent=t;}}if(nearestOpponent&&ed<botRange(b)&&botShotSolution({...p,botClass:b.botClass},nearestOpponent))shotBonus=5;}
-  const distancePenalty=(rotate?.12:.035)*Math.hypot(p.x-b.x,p.y-b.y),oldPenalty=rotate&&old?Math.max(0,Math.hypot(p.x-old.x,p.y-old.y)-29)*.5:0;
-  const value=Math.abs(p.x-preferredX)*.65+Math.abs(p.y-preferredY)*.8+distancePenalty+spacing+oldPenalty-Math.min(p.nearby,5)*.9-(blue?p.shieldBlue:p.shieldRed)*1.7-shotBonus;
+ for(const p of positionCandidates){if(p.y<lo||p.y>hi||(blue?p.x>W/2-5+push:p.x<W/2+5-push)||Math.abs(p.y-preferredY)>48||Math.abs(p.x-preferredX)>70)continue;if(rotate&&old&&Math.hypot(p.x-old.x,p.y-old.y)<9)continue;let spacing=0,overlap=false;for(const mate of teammates){const d=Math.hypot(p.x-mate.anchor.x,p.y-mate.anchor.y);if(d<7){overlap=true;break;}if(d<13)spacing+=(13-d)*.7;}if(overlap)continue;
+  let shotBonus=0;if(rotate){let nearestOpponent=null,ed=Infinity;for(const t of enemies){const d=Math.hypot(t.x-p.x,t.y-p.y);if(d<ed){ed=d;nearestOpponent=t;}}if(nearestOpponent&&ed<botRange(b)){if(botShotSolution({...p,botClass:b.botClass},nearestOpponent))shotBonus=b.botClass==='infantry'?13:7;else if(rayClear(p.x,p.y,nearestOpponent.x,nearestOpponent.y))shotBonus=b.botClass==='infantry'?6:3;}}
+  const distancePenalty=(rotate?(changedRoute?.055:.12):.035)*Math.hypot(p.x-b.x,p.y-b.y),oldPenalty=rotate&&old?Math.max(0,Math.hypot(p.x-old.x,p.y-old.y)-29)*(changedRoute?.06:.5):0;
+  const value=Math.abs(p.x-preferredX)*.58+Math.abs(p.y-preferredY)*.73+distancePenalty+spacing+oldPenalty-Math.min(p.nearby,5)*.8-Math.min(p.structure,6)*1.2-(blue?p.shieldBlue:p.shieldRed)*1.2-shotBonus;
   if(value<score){score=value;best=p;}}
  return best?{x:best.x,y:best.y}:old||nearest(preferredX,clamp(preferredY,lo,hi));
 }
-function assignPosition(b,rotate=false){const old=b.anchor,p=choosePosition(b,rotate);if(rotate&&old&&Math.hypot(p.x-old.x,p.y-old.y)<7)return false;b.anchor=p;b.state='moving';b.orderKind=rotate?'rotation':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=0;b.rotations=(b.rotations||0)+(rotate?1:0);return true}
-function botSpawn(b){const blue=b.team===BLUE_TEAM,slot=b.slot;const x=blue?46+(slot%2)*10:W-47-(slot%2)*10,y=Math.round(H*(.10+.80*slot/9));resetEntity(b,x,y,blue?2:6);b.botClass=BOT_CLASS_FOR_SLOT[slot];b.botRecon={ammo:RECON.magazine,nextShot:simTime,reloadUntil:0};b.reconAim=null;b.reconSteadyAt=simTime+.35;b.assistingBot=null;b.mortarTask={phase:'idle',helper:null,goal:null,target:null,started:0,cooldownUntil:b.mortarTask?.cooldownUntil??0,reviewAt:simTime+2+botRandom()*2};b.lane=LANE_FOR_SLOT[slot];b.profileName=b.profileName||PROFILE_NAMES[slot%PROFILE_NAMES.length];b.profile=BOT_PROFILES[b.profileName];b.pressure=0;b.regroupGoal=null;b.evadeGoal=null;b.evadeShell=null;b.regroupReadyAt=simTime+3;b.recoverUntil=0;b.regroups=b.regroups||0;b.trackedTarget=null;b.observation=null;b.reactionUntil=0;b.targetLockUntil=0;b.observeAt=0;b.state='moving';b.orderKind=b.anchor?'return':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=simTime+botRandom()*.25;b.nextFire=simTime+.3+botRandom()*.3;b.lastFired=simTime;b.moveDirection=null;b.gaitDistance=botRandom()*3.6;b.gaitDirection=b.d;b.blockedFor=0;if(!b.anchor&&teamPlans[b.team])assignPosition(b);}
+function assignPosition(b,rotate=false,nextLane=b.lane){const old=b.anchor,previousLane=b.lane,changedRoute=nextLane!==previousLane;b.lane=nextLane;const p=choosePosition(b,rotate,changedRoute);if(rotate&&old&&Math.hypot(p.x-old.x,p.y-old.y)<7){b.lane=previousLane;return false;}b.anchor=p;b.state='moving';b.orderKind=rotate?'rotation':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=0;b.rotations=(b.rotations||0)+(rotate?1:0);return true}
+function botSpawn(b){const blue=b.team===BLUE_TEAM,slot=b.slot;const x=blue?46+(slot%2)*10:W-47-(slot%2)*10,y=Math.round(H*(.10+.80*slot/9));resetEntity(b,x,y,blue?2:6);b.botClass=BOT_CLASS_FOR_SLOT[slot];b.botRecon={ammo:RECON.magazine,nextShot:simTime,reloadUntil:0};b.reconAim=null;b.reconSteadyAt=simTime+.35;b.assistingBot=null;b.mortarTask={phase:'idle',helper:null,goal:null,target:null,started:0,cooldownUntil:b.mortarTask?.cooldownUntil??0,reviewAt:simTime+2+botRandom()*2};b.lane=b.lane??LANE_FOR_SLOT[slot];b.profileName=b.profileName||PROFILE_NAMES[slot%PROFILE_NAMES.length];b.profile=BOT_PROFILES[b.profileName];b.pressure=0;b.regroupGoal=null;b.evadeGoal=null;b.evadeShell=null;b.regroupReadyAt=simTime+3;b.recoverUntil=0;b.regroups=b.regroups||0;b.trackedTarget=null;b.observation=null;b.reactionUntil=0;b.targetLockUntil=0;b.observeAt=0;b.state='moving';b.orderKind=b.anchor?'return':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=simTime+botRandom()*.25;b.nextFire=simTime+.3+botRandom()*.3;b.lastFired=simTime;b.moveDirection=null;b.gaitDistance=botRandom()*3.6;b.gaitDirection=b.d;b.blockedFor=0;if(!b.anchor&&teamPlans[b.team])assignPosition(b);}
 function spawnBots(){populationSeed=494935;bots=[];setupTeamPlans();for(let k=0;k<BOT_COUNT;k++){const blue=k<BOT_COUNT/2,b={id:k,slot:k%(BOT_COUNT/2),team:blue?BLUE_TEAM:RED_TEAM,anchor:null,rotations:0};botSpawn(b);bots.push(b)}}
 function coordinateTeams(){for(const team of [BLUE_TEAM,RED_TEAM]){
  const plan=teamPlans[team];if(!plan)continue;
  // A shared two-person rotation: one bot moves, then its partner follows while the rest hold.
- if(plan.pending&&simTime>=plan.pending.at){const {leader,follower}=plan.pending;plan.pending=null;if(alive(leader)&&leader!==mortar.helper&&!leader.assistingBot&&leader.state!=='regrouping'&&leader.state!=='recovering'&&alive(follower)&&follower!==mortar.helper&&!follower.assistingBot&&follower.state==='holding'&&assignPosition(follower,true)){leader.groupId=follower.groupId=plan.turn;plan.groupOrders++;}}
+ if(plan.pending&&simTime>=plan.pending.at){const {leader,follower,nextLane}=plan.pending;plan.pending=null;if(alive(leader)&&leader!==mortar.helper&&!leader.assistingBot&&leader.state!=='regrouping'&&leader.state!=='recovering'&&alive(follower)&&follower!==mortar.helper&&!follower.assistingBot&&follower.state==='holding'&&assignPosition(follower,true,nextLane)){leader.groupId=follower.groupId=plan.turn;plan.groupOrders++;}}
  if(simTime<plan.reviewAt||plan.pending)continue;plan.reviewAt=simTime+4.7;
- const members=bots.filter(b=>b.team===team&&alive(b)),rotating=members.filter(b=>b.state==='moving'&&b.orderKind==='rotation').length,holding=members.filter(b=>b.state==='holding').length;if(rotating>0||holding<5)continue;
+ const members=bots.filter(b=>b.team===team&&alive(b)),rotating=members.filter(b=>b.state==='moving'&&b.orderKind==='rotation').length,holding=members.filter(b=>b.state==='holding').length;if(rotating>0||holding<Math.min(5,Math.max(3,Math.ceil(members.length*.45))))continue;
  const ready=members.filter(b=>b.botClass!=='mortar'&&b.state==='holding'&&simTime>=b.holdUntil&&simTime-b.lastFired>1.0).sort((a,b)=>{const score=p=>Math.min(8,simTime-p.lastFired)*.55+(simTime-p.holdSince)*.12+p.profile.rotation;return score(b)-score(a)});
  const nextFocus=(plan.focus+1)%3;let pair=null;
  for(const lane of [nextFocus,(nextFocus+1)%3,(nextFocus+2)%3]){const options=ready.filter(b=>b.lane===lane);if(options.length>=2){pair=options.slice(0,2);plan.focus=lane;break;}}
  if(!pair&&ready.length>=2){pair=ready.slice(0,2);plan.focus=pair[0].lane;}
  if(!pair)continue;
- const [leader,follower]=pair;plan.turn++;if(assignPosition(leader,true)){plan.pending={leader,follower,at:simTime+.65+botRandom()*.35};}
+ const [leader,follower]=pair,pairedLane=leader.lane===follower.lane;plan.turn++;let nextLane=leader.lane;if(plan.turn%3===0&&pairedLane&&simTime-leader.lastFired>3&&simTime-follower.lastFired>3){const count=l=>members.filter(b=>b.lane===l&&b.botClass!=='mortar').length,alternatives=[leader.lane-1,leader.lane+1].filter(l=>l>=0&&l<3&&count(l)<=count(leader.lane)&&count(l)<=3);if(count(leader.lane)>=3&&alternatives.length)nextLane=alternatives.sort((a,b)=>count(a)-count(b))[0];}if(assignPosition(leader,true,nextLane)){plan.pending={leader,follower,nextLane:pairedLane?nextLane:follower.lane,at:simTime+.65+botRandom()*.35};}
 }}
 function chooseTarget(b){let best=null,score=Infinity;for(const t of enemyCandidates(b)){const dist=Math.hypot(t.x-b.x,t.y-b.y),open=dist<botRange(b)&&rayClear(b.x,b.y,t.x,t.y),rank=dist+(open?0:18)+(targetable(t)?0:8);if(rank<score){best=t;score=rank}}return best}
 function leadTarget(b,t){const flight=clamp(Math.hypot(t.x-b.x,t.y-b.y)/botShotSpeed(b),0,.45),p={x:t.x+(t.vx||0)*flight,y:t.y+(t.vy||0)*flight};return valid(p.x,p.y)?p:t}
@@ -186,7 +266,7 @@ function observeEnemy(b){const old=b.trackedTarget;let t=old;if(!t||!alive(t)||s
 }
 function perceivedPoint(b){const o=b.observation;if(!o)return null;const travel=clamp(Math.hypot(o.x-b.x,o.y-b.y)/botShotSpeed(b),0,.45),age=Math.min(.25,Math.max(0,simTime-o.time)),lead=(travel+age*.45)*b.profile.lead;return {x:clamp(o.x+o.vx*lead,1,W-2),y:clamp(o.y+o.vy*lead,1,H-2)}}
 function perceivedShot(b,t){if(!t||!targetable(t)||simTime<b.reactionUntil||!b.observation)return null;const p=perceivedPoint(b);return botShotSolution(b,p)||botShotSolution(b,b.observation);}
-function localAimPoint(b,t){if(!t||!targetable(t)||!b.observation||simTime<b.reactionUntil||Math.hypot(t.x-b.x,t.y-b.y)>botRange(b)+5)return null;let best=null,score=Infinity;const predicted=perceivedPoint(b);for(const [dx,dy] of dirs){const l=Math.hypot(dx,dy);for(const step of [2.5,4]){const p={x:b.x+dx/l*step,y:b.y+dy/l*step};if(Math.hypot(p.x-b.anchor.x,p.y-b.anchor.y)>HOLD_RADIUS||!segmentWalkable(b,p))continue;const solution=botShotSolution({...p,botClass:b.botClass},predicted)||botShotSolution({...p,botClass:b.botClass},b.observation);if(!solution)continue;const value=step+solution.error+crowdPenalty(b,p);if(value<score){score=value;best=p;}}}return best}
+function localAimPoint(b,t){if(!t||!targetable(t)||!b.observation||simTime<b.reactionUntil||Math.hypot(t.x-b.x,t.y-b.y)>botRange(b)+5)return null;let best=null,score=Infinity;const predicted=perceivedPoint(b);for(const [dx,dy] of dirs){const l=Math.hypot(dx,dy);for(const step of [2.5,4,6.5]){const p={x:b.x+dx/l*step,y:b.y+dy/l*step};if(Math.hypot(p.x-b.anchor.x,p.y-b.anchor.y)>HOLD_RADIUS||!segmentWalkable(b,p))continue;const solution=botShotSolution({...p,botClass:b.botClass},predicted)||botShotSolution({...p,botClass:b.botClass},b.observation);if(!solution)continue;const value=step+solution.error+crowdPenalty(b,p);if(value<score){score=value;best=p;}}}return best}
 function nearbyAllyDistance(b,p=b){let best=Infinity;for(const t of bots)if(t!==b&&t.team===b.team&&alive(t))best=Math.min(best,Math.hypot(t.x-p.x,t.y-p.y));return best}
 function chooseRegroupPoint(b,t){const blue=b.team===BLUE_TEAM;let best=[];for(let i=0;i<navPoints.length;i++){if(!navOpen[i]||navEdges[i].length<3)continue;const p=navPoints[i],back=blue?b.x-p.x:p.x-b.x,dy=Math.abs(p.y-b.y);if(back<7||back>23||dy>17||crowdPenalty(b,p)>3)continue;const mate=nearbyAllyDistance(b,p),covered=t&&!rayClear(t.x,t.y,p.x,p.y),score=Math.abs(back-13)*.6+dy*.22+Math.min(22,Math.abs(mate-8))*.2*b.profile.cohesion+(covered?-4:0)+crowdPenalty(b,p);best.push({p,score});}best.sort((a,b)=>a.score-b.score);for(const {p} of best.slice(0,8))if(segmentWalkable(b,p)||findPath(b,p).length)return {x:p.x,y:p.y};return null;}
 function startRegroup(b,t){const p=chooseRegroupPoint(b,t);if(!p){b.regroupReadyAt=simTime+2;return false;}b.state='regrouping';b.orderKind='regroup';b.regroupGoal=p;b.localGoal=null;b.path=[];b.pathTarget=null;b.pathAt=0;b.regroups++;b.regroupReadyAt=simTime+8+botRandom()*4;return true;}
@@ -560,7 +640,7 @@ function drawReconTrails(){
    const fade=t.finishedAt===null?1:clamp(1-(simTime-t.finishedAt)/RECON.trailFade,0,1);
    if(fade<=0)continue;
    let x=Math.round(t.fromX),y=Math.round(t.fromY);const ex=Math.round(t.x),ey=Math.round(t.y),dx=Math.abs(ex-x),dy=-Math.abs(ey-y),sx=x<ex?1:-1,sy=y<ey?1:-1;let err=dx+dy;
-   const color='rgba('+(t.team===RED_TEAM?'255,184,174':'255,236,183')+','+(fade*.94).toFixed(3)+')';
+   const color='rgba('+(t.team===RED_TEAM?'176,91,138':'80,157,198')+','+(fade*.72).toFixed(3)+')';
    while(true){pixel(x,y,color);if(x===ex&&y===ey)break;const e2=2*err;if(e2>=dy){err+=dy;x+=sx;}if(e2<=dx){err+=dx;y+=sy;}}
    if(t.finishedAt===null)pixel(t.x,t.y,'#fff9dd');
  }
