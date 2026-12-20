@@ -163,8 +163,8 @@ let gaitDistance=0,gaitDirection=0,gaitMoving=false;
 const BOT_CLASS_FOR_SLOT=['infantry','recon','infantry','infantry','mortar','infantry','infantry','infantry','recon','infantry'];
 const BOT_COUNT=20,BLUE_TEAM='#275fe8',RED_TEAM='#e5474a',SHOT_SPEED=110,SHOT_LIFE=.68,HIT_RADIUS=2.4,RESPAWN_TIME=1.8;let populationEnabled=true,bots=[],populationSeed=494935,visibleBots=0,perfFrames=0,perfElapsed=0,perfWork=0,playerOuts=0;
 // Mortar is a low-fidelity game ability. All distances are logical art pixels.
-const HEALTH={max:100,infantry:34,mortar:34,recon:50,reconCenter:100,centerRadius:.65};
-const FALL={duration:.36,lifetime:4,fade:.7,limit:160};let fallenBodies=[];
+const HEALTH={max:100,infantry:34,mortar:100,recon:50,reconCenter:100,centerRadius:.65};
+const FALL={duration:.36,fade:.25};let fallenBodies=[];
 const MORTAR={radius:8,sigma:4,falloff:20,fireTime:5,flightTime:2.5,reloadTime:15,crewDistance:7.5};
 let mortar={phase:'idle',helper:null,helperGoal:null,target:null,started:0,cooldownUntil:0},mortarShells=[],mortarEffects=[];
 // Fictional class balance, in game pixels and simulation seconds.
@@ -189,7 +189,7 @@ function aimSolution(p,target,checkCover=true){let best=null;for(let d=0;d<8;d++
 function aimError(p,target){let best=30;for(let d=0;d<8;d++){const q=shotGeometry(p,d),dx=target.x-q.x,dy=target.y-q.y,along=dx*q.u+dy*q.v;if(along>0&&along<SHOT_SPEED*SHOT_LIFE+12)best=Math.min(best,Math.abs(dx*q.v-dy*q.u));}return best}
 function alive(p){return p.downUntil===0}
 function targetable(p){return alive(p)&&simTime>=p.invulnerableUntil}
-function resetEntity(p,x,y,d){const q=nearest(x,y);Object.assign(p,q,{d,vx:0,vy:0,downUntil:0,invulnerableUntil:simTime+.7,gaitMoving:false,hp:HEALTH.max,expression:freshExpression(),rifle:freshInfantryMagazine()});}
+function resetEntity(p,x,y,d){removeFallenBody(p);const q=nearest(x,y);Object.assign(p,q,{d,vx:0,vy:0,downUntil:0,invulnerableUntil:simTime+.7,gaitMoving:false,hp:HEALTH.max,expression:freshExpression(),rifle:freshInfantryMagazine()});}
 // Three positional groups per team. Position slots stay reserved even while a bot respawns.
 // West-side route approaches; east-side approaches are their rotated counterparts.
 const MAP_ROUTES={arena:[[286,64],[281,160],[286,238]],forest:[[282,65],[254,148],[282,248]],desert:[[283,57],[282,160],[273,257]],oasis:[[279,103],[254,161],[282,221]]};
@@ -396,10 +396,11 @@ function advanceBotMortar(op){
    if(simTime-task.started>=MORTAR.fireTime-1e-8){launchMortarShell(op,task.target);task.cooldownUntil=simTime+MORTAR.reloadTime;op.lastFired=simTime;cancelBotMortar(op,1);}
  }
 }
-function mortarDamage(distance){if(distance<=MORTAR.radius)return HEALTH.mortar;if(distance>MORTAR.falloff)return 0;return Math.round(HEALTH.mortar*Math.exp(-.5*((distance-MORTAR.radius)/MORTAR.sigma)**2));}
+// The solid inner ring is lethal; the dashed outer ring ends all splash damage.
+function mortarDamage(distance){if(distance<=MORTAR.radius)return HEALTH.mortar;if(distance>MORTAR.falloff)return 0;return clamp(Math.round(HEALTH.mortar*Math.exp(-.5*((distance-MORTAR.radius)/MORTAR.sigma)**2)),1,HEALTH.mortar-1);}
 function detonateMortar(shell){
  const list=populationEnabled?[...bots,player]:[...targets,player];let hitCount=0;
- for(const t of list){if(!alive(t))continue;if(t.invulnerableUntil>simTime)continue;const damage=mortarDamage(Math.hypot(t.x-shell.x,t.y-shell.y));if(!damage)continue;
+ for(const t of list){if(!alive(t))continue;const damage=mortarDamage(Math.hypot(t.x-shell.x,t.y-shell.y));if(!damage)continue;
    const down=applyDamage(t,damage,{team:shell.team,isPlayer:shell.isPlayer,owner:shell.owner},'#ffe2a0');if(down){if(t.team!==shell.team)hitCount++;}else if(t!==player&&populationEnabled)t.pressure=Math.min(4,t.pressure+1.1);
  }
  mortarEffects.push({x:shell.x,y:shell.y,isPlayer:shell.isPlayer,started:simTime,until:simTime+.75});if(shell.isPlayer&&alive(player))say(hitCount?'Mortar impact · '+hitCount+' enemy tagged.':'Mortar impact.');}
@@ -418,7 +419,7 @@ function updateMortar(){
  for(const shell of mortarShells)if(simTime>=shell.impactAt-1e-8){detonateMortar(shell);shell.done=true;}
  mortarShells=mortarShells.filter(shell=>!shell.done);mortarEffects=mortarEffects.filter(e=>simTime<e.until);if(wasActive!==actionActive())syncMortarView();
  // Practice targets recover in the original solo playground.
- if(!populationEnabled)for(const t of targets)if(t.downUntil!==0&&simTime>=t.downUntil){t.downUntil=0;t.hp=HEALTH.max;t.expression=freshExpression();}
+ if(!populationEnabled)for(const t of targets)if(t.downUntil!==0&&simTime>=t.downUntil){removeFallenBody(t);t.downUntil=0;t.hp=HEALTH.max;t.expression=freshExpression();}
 }
 function mortarWarningFor(b){return mortarShells.find(s=>!s.done&&simTime<s.impactAt&&Math.hypot(b.x-s.x,b.y-s.y)<MORTAR.radius+MORTAR.sigma+1&&simTime-s.launched>.55+b.profile.reaction*2);}
 function evadeMortar(b){
@@ -595,9 +596,10 @@ function updateShots(dt){const entities=populationEnabled?[...bots,player]:targe
  reconTrails=reconTrails.filter(t=>t.finishedAt===null||simTime-t.finishedAt<RECON.trailFade);
  bullets=bullets.filter(b=>b.ttl>1e-8&&!b.done);for(const s of sparks)s.ttl-=dt;sparks=sparks.filter(s=>s.ttl>0);
 }
-function update(dt){if(!alive(player)&&simTime>=player.downUntil){resetEntity(player,spawn.x,spawn.y,2);resetRecon();stamina=1;staminaDelay=0;exhausted=false;gaitDistance=0;gaitMoving=false;say('Back in the arena.',900)}const playerActive=alive(player),priorX=player.x,priorY=player.y;let dx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),dy=(keys.has('s')||keys.has('arrowdown')?1:0)-(keys.has('w')||keys.has('arrowup')?1:0);if(touchMove){dx=touchMove[0];dy=touchMove[1]}if(!playerActive||(role==='mortar'&&mortar.phase!=='idle')){dx=0;dy=0;}const sprintRequested=keys.has('shift')||touchSprintHeld;if(exhausted&&!sprintRequested&&stamina>=RESTART_STAMINA)exhausted=false;const scoped=reconAiming(),canSprint=sprintRequested&&!scoped&&!exhausted&&stamina>0;if(dx||dy){let v=Math.hypot(dx,dy),speed=scoped?RECON.aimSpeed:canSprint?SPRINT_SPEED:MOVE_SPEED;if(mode==='traditional')player.d=angleDir(dx,dy);let nx=player.x+dx/v*speed*dt,ny=player.y+dy/v*speed*dt;if(valid(nx,ny)){player.x=nx;player.y=ny;}else{if(valid(nx,player.y))player.x=nx;if(valid(player.x,ny))player.y=ny;}}const traveled=Math.hypot(player.x-priorX,player.y-priorY);player.vx=dt?(player.x-priorX)/dt:0;player.vy=dt?(player.y-priorY)/dt:0;gaitMoving=traveled>1e-6;sprinting=canSprint&&gaitMoving;if(sprinting){stamina=Math.max(0,stamina-dt/SPRINT_DURATION);staminaDelay=RECOVERY_DELAY;if(stamina<=1e-8){stamina=0;exhausted=true;}}else{staminaDelay=Math.max(0,staminaDelay-dt);if(staminaDelay<=0)stamina=Math.min(1,stamina+dt/RECOVER_DURATION);}if(gaitMoving){gaitDistance+=traveled;gaitDirection=angleDir(player.x-priorX,player.y-priorY);}camera();if((mode==='independent'||scoped)&&mouse.active&&mortar.phase!=='firing'){let ax=mouse.x+cam.x-player.x,ay=mouse.y+cam.y-player.y;if(Math.hypot(ax,ay)>.4)player.d=angleDir(ax,ay);}updateRecon();updateInfantryMagazine(player);if(playerActive&&(keys.has(' ')||fireHeld))shoot();if(populationEnabled)updateBots(dt);updateShots(dt);updateMortar();updateExpressions();fallenBodies=fallenBodies.filter(b=>simTime-b.at<FALL.lifetime);}
+function update(dt){if(!alive(player)&&simTime>=player.downUntil){resetEntity(player,spawn.x,spawn.y,2);resetRecon();stamina=1;staminaDelay=0;exhausted=false;gaitDistance=0;gaitMoving=false;say('Back in the arena.',900)}const playerActive=alive(player),priorX=player.x,priorY=player.y;let dx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),dy=(keys.has('s')||keys.has('arrowdown')?1:0)-(keys.has('w')||keys.has('arrowup')?1:0);if(touchMove){dx=touchMove[0];dy=touchMove[1]}if(!playerActive||(role==='mortar'&&mortar.phase!=='idle')){dx=0;dy=0;}const sprintRequested=keys.has('shift')||touchSprintHeld;if(exhausted&&!sprintRequested&&stamina>=RESTART_STAMINA)exhausted=false;const scoped=reconAiming(),canSprint=sprintRequested&&!scoped&&!exhausted&&stamina>0;if(dx||dy){let v=Math.hypot(dx,dy),speed=scoped?RECON.aimSpeed:canSprint?SPRINT_SPEED:MOVE_SPEED;if(mode==='traditional')player.d=angleDir(dx,dy);let nx=player.x+dx/v*speed*dt,ny=player.y+dy/v*speed*dt;if(valid(nx,ny)){player.x=nx;player.y=ny;}else{if(valid(nx,player.y))player.x=nx;if(valid(player.x,ny))player.y=ny;}}const traveled=Math.hypot(player.x-priorX,player.y-priorY);player.vx=dt?(player.x-priorX)/dt:0;player.vy=dt?(player.y-priorY)/dt:0;gaitMoving=traveled>1e-6;sprinting=canSprint&&gaitMoving;if(sprinting){stamina=Math.max(0,stamina-dt/SPRINT_DURATION);staminaDelay=RECOVERY_DELAY;if(stamina<=1e-8){stamina=0;exhausted=true;}}else{staminaDelay=Math.max(0,staminaDelay-dt);if(staminaDelay<=0)stamina=Math.min(1,stamina+dt/RECOVER_DURATION);}if(gaitMoving){gaitDistance+=traveled;gaitDirection=angleDir(player.x-priorX,player.y-priorY);}camera();if((mode==='independent'||scoped)&&mouse.active&&mortar.phase!=='firing'){let ax=mouse.x+cam.x-player.x,ay=mouse.y+cam.y-player.y;if(Math.hypot(ax,ay)>.4)player.d=angleDir(ax,ay);}updateRecon();updateInfantryMagazine(player);if(playerActive&&(keys.has(' ')||fireHeld))shoot();if(populationEnabled)updateBots(dt);updateShots(dt);updateMortar();updateExpressions();}
 function pixel(x,y,c){ctx.fillStyle=c;const px=Math.round((x-cam.x)*renderScale),py=Math.round((y-cam.y)*renderScale),ex=Math.round((x+1-cam.x)*renderScale),ey=Math.round((y+1-cam.y)*renderScale);ctx.fillRect(px,py,Math.max(1,ex-px),Math.max(1,ey-py))}
-// A fallen character is an independent, purely cosmetic snapshot, never a simulation entity.
+// A fallen character is a cosmetic position snapshot, removed with the associated unit's respawn.
+function removeFallenBody(entity){fallenBodies=fallenBodies.filter(body=>body.entity!==entity);}
 function fallenPose(body,age){
  const [dx,dy]=dirs[body.fallDir],sx=-dy,sy=dx;
  const x=body.x,y=body.y,skin='#bda28a',cloth=body.team===RED_TEAM?'#99494c':'#365c9c',leg='#485149',gun='#323c3a';
@@ -609,16 +611,16 @@ function fallenPose(body,age){
 function recordFall(t,shot){
  if(!alive(t))return;
  const d=Number.isInteger(t.d)?t.d:2,preferred=Number.isFinite(shot?.vx)&&Number.isFinite(shot?.vy)&&Math.hypot(shot.vx,shot.vy)>.1?angleDir(shot.vx,shot.vy):(d+4)%8;
- const body={x:t.x,y:t.y,d,fallDir:preferred,team:t.team,at:simTime};
+ const body={entity:t,x:t.x,y:t.y,d,fallDir:preferred,team:t.team,at:simTime};
  // Prefer a visually clear patch of ground so the tiny body isn't painted on a roof or in water.
  let best=-1;
  for(const offset of [0,1,-1,2,-2,3,-3,4]){const candidate={...body,fallDir:(preferred+offset+8)%8},score=fallenPose(candidate,FALL.duration).filter(([x,y])=>valid(x,y)).length;if(score>best){best=score;body.fallDir=candidate.fallDir;}if(score===7)break;}
- if(fallenBodies.length>=FALL.limit)fallenBodies.shift();fallenBodies.push(body);
+ fallenBodies.push(body);
 }
 function drawFallenBodies(){
  for(const body of fallenBodies){
-   const age=simTime-body.at;if(age<0||age>=FALL.lifetime||body.x<cam.x-5||body.y<cam.y-5||body.x>cam.x+viewW+5||body.y>cam.y+viewH+5)continue;
-   const fade=clamp((FALL.lifetime-age)/FALL.fade,0,1),previous=ctx.globalAlpha;
+   const age=simTime-body.at;if(age<0||alive(body.entity)||body.x<cam.x-5||body.y<cam.y-5||body.x>cam.x+viewW+5||body.y>cam.y+viewH+5)continue;
+   const fade=clamp((body.entity.downUntil-simTime)/FALL.fade,0,1),previous=ctx.globalAlpha;
    ctx.globalAlpha=fade;
    const pose=fallenPose(body,age);
    // A short, muted ground shadow and a puff at the moment the character lands.
@@ -750,7 +752,7 @@ function drawReconTrails(){
    if(t.finishedAt===null)pixel(t.x,t.y,'#fff9dd');
  }
 }
-function render(){updateStaminaUI();updateMortarUI();updateReconUI();updateInfantryUI();ctx.imageSmoothingEnabled=false;const sx=Math.floor(cam.x),sy=Math.floor(cam.y),sw=Math.min(W-sx,Math.ceil(viewW+cam.x-sx)),sh=Math.min(H-sy,Math.ceil(viewH+cam.y-sy));ctx.drawImage(map,sx,sy,sw,sh,Math.round((sx-cam.x)*renderScale),Math.round((sy-cam.y)*renderScale),sw*renderScale,sh*renderScale);drawFallenBodies();drawMortarGround();visibleBots=0;if(populationEnabled){for(const b of bots){if(!alive(b)||b.x<cam.x-4||b.y<cam.y-4||b.x>cam.x+viewW+4||b.y>cam.y+viewH+4)continue;drawCharacter(b,b.team);visibleBots++;}}else{for(let t of targets){if(t.downUntil>simTime)continue;drawCharacter(t,RED_TEAM);}}if(alive(player))drawCharacter(player,BLUE_TEAM);drawMortarCrew();drawBotMortarCrews();drawReconTrails();for(let b of bullets){if(b.recon)continue;pixel(b.x,b.y,b.team===RED_TEAM?'#ff9384':'#a9e7ff');pixel(b.x-b.vx*.012,b.y-b.vy*.012,b.team===RED_TEAM?'#e56f57':'#72bedb');}for(let s of sparks)pixel(s.x,s.y,s.color);drawMortarAirborne();drawReconReticle();document.getElementById('position').textContent=`X ${Math.round(player.x)} · Y ${Math.round(player.y)}`;mc.imageSmoothingEnabled=false;mc.drawImage(map,0,0,mini.width,mini.height);const mx=mini.width/W,my=mini.height/H;if(populationEnabled){for(const b of bots){if(!alive(b))continue;mc.fillStyle=b.team;mc.fillRect(clamp(Math.round(b.x*mx),0,mini.width-1),clamp(Math.round(b.y*my),0,mini.height-1),1,1);}}for(const s of mortarShells){mc.strokeStyle='#ff866c';mc.strokeRect((s.x-MORTAR.radius)*mx,(s.y-MORTAR.radius)*my,MORTAR.radius*2*mx,MORTAR.radius*2*my);}mc.strokeStyle='#f3f3e7';mc.lineWidth=.75;mc.strokeRect(cam.x*mx,cam.y*my,viewW*mx,viewH*my);mc.fillStyle='#ffffff';mc.fillRect(Math.round(player.x*mx)-1,Math.round(player.y*my)-1,3,3);mc.fillStyle='#2264f0';mc.fillRect(Math.round(player.x*mx),Math.round(player.y*my),1,1);}
+function render(){updateStaminaUI();updateMortarUI();updateReconUI();updateInfantryUI();ctx.imageSmoothingEnabled=false;const sx=Math.floor(cam.x),sy=Math.floor(cam.y),sw=Math.min(W-sx,Math.ceil(viewW+cam.x-sx)),sh=Math.min(H-sy,Math.ceil(viewH+cam.y-sy));ctx.drawImage(map,sx,sy,sw,sh,Math.round((sx-cam.x)*renderScale),Math.round((sy-cam.y)*renderScale),sw*renderScale,sh*renderScale);drawFallenBodies();drawMortarGround();visibleBots=0;if(populationEnabled){for(const b of bots){if(!alive(b)||b.x<cam.x-4||b.y<cam.y-4||b.x>cam.x+viewW+4||b.y>cam.y+viewH+4)continue;drawCharacter(b,b.team);visibleBots++;}}else{for(let t of targets){if(!alive(t))continue;drawCharacter(t,RED_TEAM);}}if(alive(player))drawCharacter(player,BLUE_TEAM);drawMortarCrew();drawBotMortarCrews();drawReconTrails();for(let b of bullets){if(b.recon)continue;pixel(b.x,b.y,b.team===RED_TEAM?'#ff9384':'#a9e7ff');pixel(b.x-b.vx*.012,b.y-b.vy*.012,b.team===RED_TEAM?'#e56f57':'#72bedb');}for(let s of sparks)pixel(s.x,s.y,s.color);drawMortarAirborne();drawReconReticle();document.getElementById('position').textContent=`X ${Math.round(player.x)} · Y ${Math.round(player.y)}`;mc.imageSmoothingEnabled=false;mc.drawImage(map,0,0,mini.width,mini.height);const mx=mini.width/W,my=mini.height/H;if(populationEnabled){for(const b of bots){if(!alive(b))continue;mc.fillStyle=b.team;mc.fillRect(clamp(Math.round(b.x*mx),0,mini.width-1),clamp(Math.round(b.y*my),0,mini.height-1),1,1);}}for(const s of mortarShells){mc.strokeStyle='#ff866c';mc.strokeRect((s.x-MORTAR.radius)*mx,(s.y-MORTAR.radius)*my,MORTAR.radius*2*mx,MORTAR.radius*2*my);}mc.strokeStyle='#f3f3e7';mc.lineWidth=.75;mc.strokeRect(cam.x*mx,cam.y*my,viewW*mx,viewH*my);mc.fillStyle='#ffffff';mc.fillRect(Math.round(player.x*mx)-1,Math.round(player.y*my)-1,3,3);mc.fillStyle='#2264f0';mc.fillRect(Math.round(player.x*mx),Math.round(player.y*my),1,1);}
 function loop(t){const raw=Math.max(0,(t-tPrev)/1000),dt=Math.min(.04,raw),started=performance.now();tPrev=t;simTime+=dt;advanceZoom(dt);update(dt);render();perfFrames++;perfElapsed+=Math.min(raw,.5);perfWork+=performance.now()-started;if(perfElapsed>=.5){document.getElementById('fps').textContent=Math.round(perfFrames/perfElapsed);document.getElementById('frameWork').textContent=(perfWork/perfFrames).toFixed(1);document.getElementById('visibleCount').textContent=visibleBots;if(populationEnabled){const active=bots.filter(alive);document.getElementById('botActions').textContent='Hold '+active.filter(b=>b.state==='holding').length+' · Move '+active.filter(b=>b.state==='moving').length+' · Regroup '+active.filter(b=>b.state==='regrouping'||b.state==='recovering').length+(active.some(b=>b.state==='assisting')?' · Crew '+active.filter(b=>b.state==='assisting').length:'')+(active.some(b=>b.state==='evading')?' · Evade '+active.filter(b=>b.state==='evading').length:'');}perfFrames=0;perfElapsed=0;perfWork=0;}requestAnimationFrame(loop);}requestAnimationFrame(loop);
 </script></body></html>
 
