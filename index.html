@@ -6,8 +6,12 @@
 <footer class="foot"><div class="instruction"><span><b>Move</b> <span class="key">W</span><span class="key">A</span><span class="key">S</span><span class="key">D</span> / arrows</span><span id="aimHelp"><b>Aim:</b> mouse direction</span><span id="fireHelp"><b>Fire</b> <span class="key">Space</span> / left click</span><span id="actionHelp"><b>Scope</b> <span class="key">Q</span> hold</span><span id="sprintHelp" hidden><b>Sprint</b> <span class="key">Shift</span> hold</span></div><div class="stat"><span><span class="dot"></span><span id="populationLabel">10 blue · 10 red + you</span></span><span id="classMix" title="Per team: seven infantry, two recon, one mortar">7 I · <span style="color:#ffdf8a">2 R</span> · <span style="color:#c7a3f4">1 M</span> / team</span><span id="visibleStat">Visible <strong id="visibleCount">0</strong></span><span id="botActions">Hold 0 · Move 20 · Regroup 0</span><span id="hitStat">Tags <strong id="hits">0</strong></span><span>Outs <strong id="outs">0</strong></span><span><strong id="fps">—</strong> FPS</span><span title="Average JavaScript update and draw time per frame"><strong id="frameWork">—</strong> ms work</span><span id="position">X 0 · Y 0</span></div></footer>
 <script>
 'use strict';
-const W=600,H=320,stage=document.getElementById('stage'),canvas=document.getElementById('world'),ctx=canvas.getContext('2d'),mini=document.getElementById('mini'),mc=mini.getContext('2d');
-const map=document.createElement('canvas');map.width=W;map.height=H;const g=map.getContext('2d'), terrain=new Uint8Array(W*H),groundLevel=new Float32Array(W*H),rampCells=new Uint8Array(W*H),coverLevel=new Uint8Array(W*H),cliffColor=new Array(W*H);
+const DESIGN_W=600,DESIGN_H=320,MAP_SCALE=.85,PLAY_W=Math.round(DESIGN_W*MAP_SCALE),PLAY_H=Math.round(DESIGN_H*MAP_SCALE);
+let W=PLAY_W,H=PLAY_H;
+const stage=document.getElementById('stage'),canvas=document.getElementById('world'),ctx=canvas.getContext('2d'),mini=document.getElementById('mini'),mc=mini.getContext('2d');
+const map=document.createElement('canvas'),designMap=document.createElement('canvas');map.width=W;map.height=H;
+let g=map.getContext('2d'),terrain=new Uint8Array(W*H),groundLevel=new Float32Array(W*H),rampCells=new Uint8Array(W*H),coverLevel=new Uint8Array(W*H),cliffColor=new Array(W*H);
+const mapX=x=>Math.round(x*MAP_SCALE),mapY=y=>Math.round(y*MAP_SCALE);
 const clamp=(n,a,b)=>Math.max(a,Math.min(b,n));const index=(x,y)=>y*W+x;const inMap=(x,y)=>x>=0&&y>=0&&x<W&&y<H;
 let seed=82741;const rand=()=>{seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296};
 const rect=(x,y,w,h,c)=>{g.fillStyle=c;g.fillRect(Math.round(x),Math.round(y),w,h)};
@@ -198,7 +202,25 @@ function makeOasis(){
  pairedRocks([[92,42,2],[105,200,3],[132,145,3],[172,174,2],[190,42,2],[213,275,3],[263,49,2],[275,284,3]]);fieldBorder(['#9b805c','#c5a87a','#edcc95']);
 }
 const MAP_BUILDERS={arena:makeArena,forest:makeForest,desert:makeDesert,oasis:makeOasis};
-function buildMap(){terrain.fill(0);groundLevel.fill(0);rampCells.fill(0);coverLevel.fill(0);cliffColor.fill(null);seed={arena:82741,forest:24917,desert:80331,oasis:61973}[currentMap];MAP_BUILDERS[currentMap]();finalizeElevation();document.getElementById('mapName').textContent=MAP_NAMES[currentMap];}
+// Keep one canonical set of authored terrain layouts, then compact art and collision layers
+// together. The simulation grid itself is smaller; characters and weapon ranges do not scale.
+function allocateMapLayers(){terrain=new Uint8Array(W*H);groundLevel=new Float32Array(W*H);rampCells=new Uint8Array(W*H);coverLevel=new Uint8Array(W*H);cliffColor=new Array(W*H);}
+function buildMap(){
+ W=DESIGN_W;H=DESIGN_H;designMap.width=W;designMap.height=H;g=designMap.getContext('2d');
+ allocateMapLayers();seed={arena:82741,forest:24917,desert:80331,oasis:61973}[currentMap];
+ MAP_BUILDERS[currentMap]();finalizeElevation();
+ const original={terrain,groundLevel,rampCells,coverLevel,cliffColor};
+ W=PLAY_W;H=PLAY_H;allocateMapLayers();map.width=W;map.height=H;g=map.getContext('2d');g.imageSmoothingEnabled=false;
+ g.drawImage(designMap,0,0,DESIGN_W,DESIGN_H,0,0,W,H);
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+   // Sample identical source pixel centers for all map layers.
+   const sx=Math.min(DESIGN_W-1,Math.floor((x+.5)*DESIGN_W/W)),sy=Math.min(DESIGN_H-1,Math.floor((y+.5)*DESIGN_H/H)),from=sy*DESIGN_W+sx,to=index(x,y);
+   terrain[to]=original.terrain[from];groundLevel[to]=original.groundLevel[from];rampCells[to]=original.rampCells[from];coverLevel[to]=original.coverLevel[from];cliffColor[to]=original.cliffColor[from];
+ }
+ // A narrow cliff face may fall between source samples: reconstruct any abrupt transitions.
+ finalizeElevation();
+ document.getElementById('mapName').textContent=MAP_NAMES[currentMap];
+}
 buildMap();
 // North, north-east, east, south-east, south, south-west, west, north-west.
 const dirs=[[0,-1],[1,-1],[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1]],NAMES=['N','NE','E','SE','S','SW','W','NW'];
@@ -269,7 +291,7 @@ function resetEntity(p,x,y,d){removeFallenBody(p);const q=nearest(x,y);Object.as
 // Three positional groups per team. Position slots stay reserved even while a bot respawns.
 // West-side route approaches; east-side approaches are their rotated counterparts.
 const MAP_ROUTES={arena:[[286,64],[281,160],[286,238]],forest:[[282,65],[254,148],[282,248]],desert:[[283,57],[282,160],[273,257]],oasis:[[279,103],[254,161],[282,221]]};
-function routeFor(b){const blue=b.team===BLUE_TEAM,r=MAP_ROUTES[currentMap][blue?b.lane:2-b.lane];return {x:r[0],y:blue?r[1]:H-1-r[1]};}
+function routeFor(b){const blue=b.team===BLUE_TEAM,r=MAP_ROUTES[currentMap][blue?b.lane:2-b.lane];return {x:mapX(r[0]),y:blue?mapY(r[1]):H-1-mapY(r[1])};}
 const LANE_FOR_SLOT=[0,0,0,1,1,1,1,2,2,2],HOLD_RADIUS=7,ARRIVAL=2.25;
 let positionCandidates=[];
 function rebuildPositions(){positionCandidates=navPoints.map((p,i)=>{let nearby=0;for(const [dx,dy] of dirs)for(const distance of [3,6]){const xx=Math.round(p.x+dx*distance),yy=Math.round(p.y+dy*distance);if(inMap(xx,yy)&&terrain[index(xx,yy)]===2)nearby++;}let shieldBlue=0,shieldRed=0;for(let yy=-1;yy<=1;yy++){for(let d=2;d<=8;d++){if(inMap(p.x+d,p.y+yy)&&terrain[index(p.x+d,p.y+yy)]===2){shieldBlue++;break;}}for(let d=2;d<=8;d++){if(inMap(p.x-d,p.y+yy)&&terrain[index(p.x-d,p.y+yy)]===2){shieldRed++;break;}}}let structure=0;for(const [dx,dy] of dirs)for(const d of [10,18]){const x=p.x+dx*d,y=p.y+dy*d;if(inMap(x,y)&&terrain[index(x,y)]===2)structure++;}return {...p,i,nearby,shieldBlue,shieldRed,structure};}).filter(p=>navOpen[p.i]&&navEdges[p.i].length>=3&&p.x>=W/2-145&&p.x<=W/2+145);}
@@ -284,9 +306,9 @@ function domInZone(p,z,margin=0){return !!z&&(p.x-z.x)**2+(p.y-z.y)**2<=(DOM.rad
 function resetDomination(){
  domZones=[];domScores={[BLUE_TEAM]:0,[RED_TEAM]:0};domScoreTime=0;domWinner=null;domStarted=simTime;
  if(gameMode!=='domination')return;
- const blueSpawn={x:60,y:160},redSpawn={x:W-61,y:160};
- for(const [i,[x,y]] of DOM_SITES[currentMap].entries()){
-   const desiredHeight=elevationAt(x,y);
+ const blueSpawn=nearest(Math.round(W*.10),Math.round(H*.5)),redSpawn=nearest(W-1-Math.round(W*.10),Math.round(H*.5));
+ for(const [i,[siteX,siteY]] of DOM_SITES[currentMap].entries()){
+   const x=mapX(siteX),y=mapY(siteY),desiredHeight=elevationAt(x,y);
    const ranked=positionCandidates.filter(p=>Math.hypot(p.x-x,p.y-y)<32).map(p=>{
      const h=elevationAt(p.x,p.y),open=positionCandidates.filter(q=>domDistance(p,q)<=DOM.radius-3&&Math.abs(elevationAt(q.x,q.y)-h)<=.52).length;
      return {p,score:Math.hypot(p.x-x,p.y-y)-open*.42+Math.abs(h-desiredHeight)*11,open};
@@ -482,7 +504,7 @@ function choosePosition(b,rotate=false,changedRoute=false){if(gameMode==='domina
  return best?{x:best.x,y:best.y}:old||nearest(preferredX,clamp(preferredY,lo,hi));
 }
 function assignPosition(b,rotate=false,nextLane=b.lane){const old=b.anchor,previousLane=b.lane,changedRoute=nextLane!==previousLane;b.lane=nextLane;const p=choosePosition(b,rotate,changedRoute);if(rotate&&old&&Math.hypot(p.x-old.x,p.y-old.y)<7){b.lane=previousLane;return false;}b.anchor=p;b.state='moving';b.orderKind=rotate?'rotation':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=0;b.rotations=(b.rotations||0)+(rotate?1:0);if(gameMode==='domination'){b.domStance=domStanceFor(b,domZoneFor(b));b.orderKind=b.domStance;b.domOrderAt=simTime;resetDomAdvance(b);}return true}
-function botSpawn(b){const blue=b.team===BLUE_TEAM,slot=b.slot;const x=blue?46+(slot%2)*10:W-47-(slot%2)*10,y=Math.round(H*(.10+.80*slot/9));resetEntity(b,x,y,blue?2:6);b.botClass=BOT_CLASS_FOR_SLOT[slot];b.botRecon={ammo:RECON.magazine,nextShot:simTime,reloadUntil:0};b.reconAim=null;b.reconSteadyAt=simTime+.35;b.assistingBot=null;b.mortarTask={phase:'idle',helper:null,goal:null,target:null,started:0,cooldownUntil:b.mortarTask?.cooldownUntil??0,reviewAt:simTime+2+botRandom()*2};b.lane=b.lane??LANE_FOR_SLOT[slot];b.profileName=b.profileName||PROFILE_NAMES[slot%PROFILE_NAMES.length];b.profile=botProfile(b.profileName);b.pressure=0;b.regroupGoal=null;b.evadeGoal=null;b.evadeShell=null;b.regroupReadyAt=simTime+3;b.recoverUntil=0;b.regroups=b.regroups||0;b.trackedTarget=null;b.observation=null;b.reactionUntil=0;b.targetLockUntil=0;b.observeAt=0;b.state='moving';b.orderKind=b.anchor?'return':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=simTime+botRandom()*.25;b.nextFire=simTime+.3+botRandom()*.3;b.lastFired=simTime;b.moveDirection=null;b.gaitDistance=botRandom()*3.6;b.gaitDirection=b.d;b.blockedFor=0;if(gameMode==='domination')resetDomAdvance(b);if(!b.anchor&&teamPlans[b.team])assignPosition(b);}
+function botSpawn(b){const blue=b.team===BLUE_TEAM,slot=b.slot;const sx=mapX(46+(slot%2)*10),x=blue?sx:W-1-sx,y=Math.round(H*(.10+.80*slot/9));resetEntity(b,x,y,blue?2:6);b.botClass=BOT_CLASS_FOR_SLOT[slot];b.botRecon={ammo:RECON.magazine,nextShot:simTime,reloadUntil:0};b.reconAim=null;b.reconSteadyAt=simTime+.35;b.assistingBot=null;b.mortarTask={phase:'idle',helper:null,goal:null,target:null,started:0,cooldownUntil:b.mortarTask?.cooldownUntil??0,reviewAt:simTime+2+botRandom()*2};b.lane=b.lane??LANE_FOR_SLOT[slot];b.profileName=b.profileName||PROFILE_NAMES[slot%PROFILE_NAMES.length];b.profile=botProfile(b.profileName);b.pressure=0;b.regroupGoal=null;b.evadeGoal=null;b.evadeShell=null;b.regroupReadyAt=simTime+3;b.recoverUntil=0;b.regroups=b.regroups||0;b.trackedTarget=null;b.observation=null;b.reactionUntil=0;b.targetLockUntil=0;b.observeAt=0;b.state='moving';b.orderKind=b.anchor?'return':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=simTime+botRandom()*.25;b.nextFire=simTime+.3+botRandom()*.3;b.lastFired=simTime;b.moveDirection=null;b.gaitDistance=botRandom()*3.6;b.gaitDirection=b.d;b.blockedFor=0;if(gameMode==='domination')resetDomAdvance(b);if(!b.anchor&&teamPlans[b.team])assignPosition(b);}
 function spawnBots(){populationSeed=494935;bots=[];setupTeamPlans();for(let k=0;k<BOT_COUNT;k++){const blue=k<BOT_COUNT/2,b={id:k,slot:k%(BOT_COUNT/2),team:blue?BLUE_TEAM:RED_TEAM,anchor:null,rotations:0};botSpawn(b);bots.push(b)}}
 function coordinateTeams(){if(gameMode==='domination'){coordinateDomination();return;}for(const team of [BLUE_TEAM,RED_TEAM]){
  const plan=teamPlans[team];if(!plan)continue;
