@@ -706,9 +706,40 @@ function drawMortarAirborne(){
    }
  }
 }
+// Scanline-filled pixel disks and bands keep the full explosion cheap to render.
+// Every painted world-pixel center stays inside the same radius used by mortarDamage.
+function mortarBlastBand(p,inner,outer,color){
+ const cx=Math.round(p.x),cy=Math.round(p.y),r=Math.ceil(outer),outerSq=outer*outer,innerSq=inner*inner;
+ if(cx+r<cam.x||cy+r<cam.y||cx-r>cam.x+viewW||cy-r>cam.y+viewH)return;
+ ctx.fillStyle=color;
+ function span(a,b,y){if(b<a)return;const sx=Math.round((cx+a-cam.x)*renderScale),ex=Math.round((cx+b+1-cam.x)*renderScale),sy=Math.round((cy+y-cam.y)*renderScale),ey=Math.round((cy+y+1-cam.y)*renderScale);ctx.fillRect(sx,sy,Math.max(1,ex-sx),Math.max(1,ey-sy));}
+ for(let y=-r;y<=r;y++){if(y*y>outerSq)continue;const x=Math.floor(Math.sqrt(outerSq-y*y));if(inner<0||y*y>innerSq){span(-x,x,y);continue;}const hole=Math.floor(Math.sqrt(innerSq-y*y));span(-x,-hole-1,y);span(hole+1,x,y);}
+}
+function drawMortarExplosion(e){
+ const duration=e.until-e.started,t=clamp((simTime-e.started)/duration,0,1);if(t>=1)return;
+ const r=MORTAR.radius,outer=MORTAR.falloff,sigma=MORTAR.sigma,fade=1-t,flash=Math.max(0,1-t*4);
+ if(e.x+outer<cam.x||e.y+outer<cam.y||e.x-outer>cam.x+viewW||e.y-outer>cam.y+viewH)return;
+ const ink=(rgb,a)=>'rgba('+rgb+','+clamp(a,0,1).toFixed(3)+')';
+ // A full-radius impact flash with successively brighter, hotter inner layers.
+ mortarBlastBand(e,-1,outer,ink('212,146,83',.12*fade+.21*flash));
+ mortarBlastBand(e,-1,r+sigma,ink('247,164,73',.12*fade+.24*flash));
+ mortarBlastBand(e,-1,r,ink('255,185,83',.26*fade+.48*flash));
+ if(flash>0)mortarBlastBand(e,-1,Math.max(1,3-2*t),ink('255,246,191',flash*.96));
+ // Fast shockwave expands to precisely the outer damage limit; the perimeter lingers briefly.
+ const waveProgress=clamp(t/.32,0,1),wave=r+(outer-r)*(1-(1-waveProgress)**2);
+ mortarBlastBand(e,Math.max(0,wave-1.25),wave,ink('255,207,126',.77*fade));
+ mortarBlastBand(e,outer-.85,outer,ink('231,168,97',.13*fade+.28*flash));
+ // Small outward embers/dust, confined to the actual splash area.
+ for(let i=0;i<28;i++){
+   const a=i*Math.PI*2/28+((i%3)-1)*.06,d=(.28+.68*(1-(1-t)**2))*outer*(.67+(i%5)*.065);
+   const dx=Math.round(Math.cos(a)*d),dy=Math.round(Math.sin(a)*d);
+   if(dx*dx+dy*dy>outer*outer)continue;
+   pixel(Math.round(e.x)+dx,Math.round(e.y)+dy,ink(i%3===0?'255,223,151':'184,138,91',fade*(i%3===0?.85:.56)));
+ }
+}
 function drawMortarGround(){
  for(const s of mortarShells){const color=Math.floor(simTime*5)%2===0?'#ff684d':'#ffd98b';drawMortarTarget(s,color);drawMortarShadow(s);}
- for(const e of mortarEffects){const t=clamp((simTime-e.started)/.75,0,1),r=Math.max(1,Math.round(MORTAR.radius*(.35+.65*t)));ringPixels(e,r,'#ffaf55');ringPixels(e,Math.max(1,r-2),'#ffe0a0');for(let k=0;k<12;k++){const a=k*Math.PI/6,d=r*(.7+(k%3)*.15);pixel(Math.round(e.x+Math.cos(a)*d),Math.round(e.y+Math.sin(a)*d),'#ffc16e');}if(t<.3)for(let y=-2;y<=2;y++)for(let x=-2;x<=2;x++)if(x*x+y*y<7)pixel(e.x+x,e.y+y,'#fff4b0');}
+ for(const e of mortarEffects)drawMortarExplosion(e);
 }
 function drawBotMortarCrews(){
  for(const b of bots){if(!alive(b)||b.botClass!=='mortar'||b.mortarTask.phase==='idle'||b.x<cam.x-6||b.x>cam.x+viewW+6||b.y<cam.y-6||b.y>cam.y+viewH+6)continue;
