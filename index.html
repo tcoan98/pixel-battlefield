@@ -542,7 +542,7 @@ function updateSquadRetreats(){
    const boundedWait=!s.scatterShell&&line.length>=2&&s.defenseReadySince!==null&&simTime-s.defenseReadySince>=DEFENSIVE_REGROUP.maxHold;
    const expired=!s.scatterShell&&simTime-(s.retreatStarted??s.lastOrderAt)>=DEFENSIVE_REGROUP.hardHold;
    if(!rejoined&&!boundedWait&&!expired)continue;
-   clearSquadCover(s);s.retreating=false;s.rallySince=null;s.defenseReadySince=null;s.turn++;s.groupOrders++;s.lastOrderAt=simTime;s.reviewAt=simTime+6;
+   clearSquadCover(s);s.retreating=false;s.rallySince=null;s.defenseReadySince=null;s.turn++;s.groupOrders++;s.lastOrderAt=simTime;s.reviewAt=gameMode==='domination'?simTime:simTime+6;
    for(const b of s.members){
      b.defenseGoal=null;b.state='moving';b.orderKind='squad advance';b.moveDirection=null;b.localGoal=null;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=0;b.pressure=0;b.regroupReadyAt=simTime+3;
      if(gameMode==='domination'){b.domRallyDone=true;b.domOrderAt=simTime;}
@@ -581,35 +581,131 @@ function repairObjectiveApproach(s){
  const chosen=options[0]?.p;
  if(!chosen)return;member.anchor={x:chosen.x,y:chosen.y};member.state='moving';member.orderKind='capture';member.domRallyDone=true;member.localGoal=null;member.jointGoal=null;member.path=[];member.pathTarget=null;member.pathAt=0;member.thinkAt=0;member.forceProgressUntil=simTime+2;s.objectiveRepairs=(s.objectiveRepairs??0)+1;
 }
-function transferDomSquad(s,lane){
- if(lane===s.lane)return false;
- s.lane=lane;s.focus=lane;s.turn++;s.groupOrders++;s.pending=null;s.lastOrderAt=simTime;s.reviewAt=simTime+8;
+// Domination orders weigh available points against the cost of another firefight.
+// This is a squad assignment, not a change to individual gun, movement, or aim behavior.
+const DOM_OPPORTUNITY={near:165,enemyMargin:12,stalled:10,surplusStalled:4,orderAge:10,cooldown:18,review:3.1};
+function domObjectiveBoard(){
+ const live=battleActors().filter(alive);
+ return domZones.map(z=>{
+   const nearby=live.filter(b=>domInZone(b,z,DOM_OPPORTUNITY.enemyMargin));
+   const inside=live.filter(b=>domInZone(b,z));
+   return {z,near:{[BLUE_TEAM]:nearby.filter(b=>b.team===BLUE_TEAM).length,[RED_TEAM]:nearby.filter(b=>b.team===RED_TEAM).length},
+     inside:{[BLUE_TEAM]:inside.filter(b=>b.team===BLUE_TEAM).length,[RED_TEAM]:inside.filter(b=>b.team===RED_TEAM).length}};
+ });
+}
+function squadHasInfantry(s){return s.members.some(b=>alive(b)&&b.botClass==='infantry');}
+function domSquadCanDivert(s){
+ const living=s.members.filter(alive);
+ return !s.retreating&&!s.scatterShell&&living.length>=Math.max(2,Math.ceil(s.members.length*.6))&&squadHasInfantry(s)&&
+   !living.some(b=>b===mortar.helper||b.mortarTask?.phase==='firing'||b.assistingBot?.mortarTask?.phase==='firing');
+}
+function transferDomSquad(s,lane,opportunity=false){
+ if(lane===s.lane||!domSquadCanDivert(s))return false;
+ const old=domZones[s.lane];
+ // Release both sides of a temporary support order. Finish evasive movement
+ // and active mortar firing before retasking; calling crews may stand down.
+ endNeighborPlan(s.neighborPlan);clearSquadCover(s);
+ for(const b of s.members)if(alive(b))interruptSquadCrew(b);
+ s.lane=lane;s.focus=lane;s.turn++;s.groupOrders++;s.pending=null;s.lastOrderAt=simTime;s.reviewAt=simTime+DOM_OPPORTUNITY.review;
+ s.domObjectiveAt=simTime;s.domStallSince=null;s.domLastControl=null;s.domLastOwner=null;s.domOpportunityUntil=simTime+DOM_OPPORTUNITY.cooldown;
+ if(opportunity){s.domDiversions++;s.domOpportunityLane=lane;old.lastDiversion??={};old.lastDiversion[s.team]=simTime;}
+ else s.domOpportunityLane=null;
+ s.neighborReadyAt=Math.max(s.neighborReadyAt??0,simTime+3);
  for(const b of s.members){
+   b.jointGoal=null;b.localGoal=null;b.objectiveRepairAt=0;b.moveDirection=null;
    if(alive(b)){domAssign(b,lane);b.domRallyDone=true;}
    else{b.lane=lane;b.anchor=null;b.domOrderAt=simTime;}
  }
  return true;
 }
+function domRefreshFight(s,info){
+ const z=info.z,enemy=domEnemyTeam(s.team),dir=s.team===BLUE_TEAM?1:-1,local=s.members.some(b=>alive(b)&&b.botClass==='infantry'&&domInZone(b,z,65*Math.min(1.5,sizeFactor())));
+ const engaged=s.members.some(b=>alive(b)&&domInZone(b,z,76*Math.min(1.5,sizeFactor()))&&(
+   simTime-b.lastFired<3||b.pressure>.55||(b.trackedTarget&&alive(b.trackedTarget)&&domInZone(b.trackedTarget,z,55)&&domDistance(b,b.trackedTarget)<botRange(b)+12)));
+ const pressure=local&&(info.near[enemy]>0||z.contested||engaged);
+ // A meaningful gain toward capture, or a change of ownership, starts a fresh
+ // observation window so a squad doesn't abandon a point on the verge of capture.
+ const progress=s.domLastControl!=null&&(z.control-s.domLastControl)*dir>.08,ownerChanged=s.domLastOwner!==null&&s.domLastOwner!==z.owner;
+ if(!pressure)s.domStallSince=null;
+ else if(s.domStallSince==null||progress||ownerChanged)s.domStallSince=simTime;
+ s.domLastControl=z.control;s.domLastOwner=z.owner;
+ return {pressure,stalled:s.domStallSince==null?0:simTime-s.domStallSince};
+}
+function domSquadRouteLength(s,z,center){
+ const rifle=s.members.filter(b=>alive(b)&&b.botClass==='infantry').sort((a,b)=>domDistance(a,center)-domDistance(b,center))[0];
+ if(!rifle)return Infinity;
+ if(segmentWalkable(rifle,z))return domDistance(rifle,z);
+ const route=findPath(rifle,z);if(!route.length)return Infinity;
+ let length=0,last=rifle;for(const q of route){length+=domDistance(last,q);last=q;}return length+domDistance(last,z);
+}
+function nearestOpenDomObjective(s,board,fight){
+ if(!domSquadCanDivert(s)||simTime<(s.domOpportunityUntil??0)||simTime-(s.domObjectiveAt??s.lastOrderAt)<DOM_OPPORTUNITY.orderAge)return null;
+ const current=board[s.lane],z=current.z,team=s.team,enemy=domEnemyTeam(team),peers=squadPlans.filter(t=>t.team===team&&t!==s),center=localSquadCenter(s)||z;
+ const same=peers.filter(t=>t.lane===s.lane&&squadHasInfantry(t));
+ const ownedSafe=z.owner===team&&!z.contested&&current.near[enemy]===0&&!fight.pressure;
+ if(ownedSafe){
+   if(simTime-z.lastChange<4||!(s.members.some(b=>alive(b)&&b.botClass==='infantry'&&domInZone(b,z))||same.some(t=>t.members.some(b=>alive(b)&&domInZone(b,z)))))return null;
+   // On well-populated teams, retain the local garrison when there is no surplus.
+   if(peers.length+1>=7&&!same.length)return null;
+ }else{
+   if(!fight.pressure)return null;
+   // An owned, threatened point retains a defending squad. A neutral or
+   // enemy-held stalemate can be bypassed even by its lone attacking squad.
+   if(z.owner===team&&!same.length)return null;
+   if(!same.length&&simTime-(z.lastDiversion?.[team]??-Infinity)<DOM_OPPORTUNITY.cooldown)return null;
+   if(fight.stalled<(same.length?DOM_OPPORTUNITY.surplusStalled:DOM_OPPORTUNITY.stalled))return null;
+   if(!same.length&&z.owner===null&&z.control*(team===BLUE_TEAM?1:-1)>.8&&!z.contested)return null;
+ }
+ const maxTravel=DOM_OPPORTUNITY.near*sizeFactor(),options=[];
+ for(const info of board){
+   const q=info.z;if(q===z||q.owner===team||q.contested||info.near[enemy]>0||info.inside[team]>0)continue;
+   const distance=domDistance(center,q);if(distance>maxTravel)continue;
+   const assigned=peers.filter(t=>t.lane===q.index);
+   // A squad already making a comparable approach reserves the point. An
+   // ineffective distant allocation does not prevent a nearer squad taking it.
+   const reserved=assigned.some(t=>{
+     if(t.domOpportunityLane===q.index&&simTime<(t.domOpportunityUntil??0))return true;
+     const c=localSquadCenter(t);return !!c&&squadHasInfantry(t)&&!t.retreating&&domDistance(c,q)<=distance+35*sizeFactor();
+   });
+   if(reserved)continue;
+   options.push({q,score:distance+(q.owner===enemy?20:0)+assigned.length*8});
+ }
+ options.sort((a,b)=>a.score-b.score);
+ let best=null;
+ for(const item of options.slice(0,3)){
+   const travel=domSquadRouteLength(s,item.q,center);if(travel>maxTravel*1.25)continue;
+   const score=travel+(item.q.owner===enemy?20:0);
+   if(!best||score<best.score)best={q:item.q,score};
+ }
+ return best?.q??null;
+}
+// Ordinary reinforcement remains available when there is no nearby open point.
 function nextDomObjective(s,z){
  const peers=squadPlans.filter(t=>t.team===s.team),team=s.team;
  const enemyNear=battleActors().some(b=>alive(b)&&b.team!==team&&domInZone(b,z,16));
- if(z.owner!==team||z.contested||enemyNear||simTime-z.lastChange<6||simTime-s.lastOrderAt<DOM.orderCooldown)return null;
+ if(z.owner!==team||z.contested||enemyNear||simTime-z.lastChange<6||simTime-(s.domObjectiveAt??s.lastOrderAt)<DOM.orderCooldown||simTime<(s.domOpportunityUntil??0))return null;
  const population=peers.length,assigned=i=>peers.filter(t=>t.lane===i).length,center=localSquadCenter(s)||z;
  const candidates=domZones.filter(q=>q!==z).map(q=>{
    const count=assigned(q.index),need=q.owner!==team?5:q.contested?4:0;
    return {q,count,score:need+(q.owner===null?1.2:0)+Math.min(2,domPriority(q,team)*.23)-count*3.5-domDistance(center,q)/(85*sizeFactor())};
  }).filter(o=>o.count===0&&(o.q.owner!==team||o.q.contested)||assigned(z.index)>1&&o.count<assigned(z.index)-1&&(o.q.owner!==team||o.q.contested));
- // Never leave a sole garrison at a point under fire, and don't abandon
- // large-team coverage simply to chase a different neutral objective.
  if(population>=7&&assigned(z.index)<=1)return null;
  return candidates.sort((a,b)=>b.score-a.score)[0]?.q??null;
 }
 function coordinateDominationSquads(){
+ let board=null;
  for(const s of squadPlans){
-   if(s.retreating||s.scatterShell||simTime<s.reviewAt)continue;s.reviewAt=simTime+(5.2+s.index%3*.55)*botSkillSettings().plan;
-   repairObjectiveApproach(s);if(!squadReady(s))continue;const z=domZones[s.lane];
+   if(simTime<s.reviewAt)continue;
+   s.reviewAt=simTime+(DOM_OPPORTUNITY.review+s.index%4*.27)*botSkillSettings().plan;
+   board??=domObjectiveBoard();
+   const z=domZones[s.lane],fight=domRefreshFight(s,board[s.lane]);
+   if(s.retreating||s.scatterShell)continue;
+   // Review opportunities before the holding/cover checks, otherwise a
+   // prolonged fight can indefinitely prevent a change of objective.
+   const open=nearestOpenDomObjective(s,board,fight);
+   if(open&&transferDomSquad(s,open.index,true))continue;
+   repairObjectiveApproach(s);if(!squadReady(s))continue;
    const next=nextDomObjective(s,z);if(next&&transferDomSquad(s,next.index))continue;
-   // Otherwise adjust locally as ownership changes.
    const adjust=s.members.find(b=>b.botClass==='infantry'&&b.state==='holding'&&squadFree(b)&&b.domStance!==domStanceFor(b,z)&&simTime-b.domOrderAt>DOM.orderCooldown);
    if(adjust){domAssign(adjust,s.lane);s.groupOrders++;}
  }
@@ -720,7 +816,7 @@ function selectBotSkill(next){
  say('Bot skill: '+botSkillSettings().label+' · applies to both teams.');canvas.focus({preventScroll:true});
 }
 function setupTeamPlans(){teamPlans={};squadPlans=[];neighborReviewAt=simTime;teamPlans[BLUE_TEAM]={focus:1,reviewAt:simTime+7,turn:0,pending:null,groupOrders:0};teamPlans[RED_TEAM]={focus:0,reviewAt:simTime+8,turn:0,pending:null,groupOrders:0};if(gameMode==='domination'){teamPlans[BLUE_TEAM].reviewAt=simTime+18;teamPlans[RED_TEAM].reviewAt=simTime+20;}
- if(squadsEnabled())for(const team of [BLUE_TEAM,RED_TEAM])for(let index=0;index<Math.ceil(teamSize/SQUAD_SIZE);index++){const lane=gameMode==='domination'?domInitialLane(team,index):team===BLUE_TEAM?index%3:2-index%3;squadPlans.push({team,index,lane,focus:lane,members:[],neighborPlan:null,neighborReadyAt:0,lastSupportAt:-Infinity,lastFlankAt:-Infinity,neighborOrders:0,reviewAt:simTime+(gameMode==='domination'?18:7)+(index%7)*.61+(team===RED_TEAM?.35:0),lastOrderAt:simTime,turn:0,groupOrders:0,pending:null,retreating:false,rallySince:null,defenseReadySince:null,scatterShell:null,scatterCount:0,coverPlan:null,coverSwitches:0,coverContactUntil:0,losses:0});}
+ if(squadsEnabled())for(const team of [BLUE_TEAM,RED_TEAM])for(let index=0;index<Math.ceil(teamSize/SQUAD_SIZE);index++){const lane=gameMode==='domination'?domInitialLane(team,index):team===BLUE_TEAM?index%3:2-index%3;squadPlans.push({team,index,lane,focus:lane,members:[],neighborPlan:null,neighborReadyAt:0,lastSupportAt:-Infinity,lastFlankAt:-Infinity,neighborOrders:0,reviewAt:simTime+(gameMode==='domination'?9:7)+(index%7)*.61+(team===RED_TEAM?.35:0),lastOrderAt:simTime,domObjectiveAt:simTime,domStallSince:null,domLastControl:null,domLastOwner:null,domOpportunityUntil:0,domDiversions:0,turn:0,groupOrders:0,pending:null,retreating:false,rallySince:null,defenseReadySince:null,scatterShell:null,scatterCount:0,coverPlan:null,coverSwitches:0,coverContactUntil:0,losses:0});}
 }
 function battleActors(){return spectating?bots:[...bots,player];}
 function enemyCandidates(b){return battleActors().filter(t=>t!==b&&t.team!==b.team&&alive(t))}
@@ -1462,7 +1558,7 @@ function spectatorSwapTeam(){spectatorSelectSquad(spectatorTeam===RED_TEAM?BLUE_
 function spectatorChangeZoom(step){const levels=[2,3,4,6,8];if(fullMap){if(step>0){zoom=2;document.getElementById('zoom').value=String(zoom);setFull(false);}return;}const i=levels.indexOf(zoom);if(step<0&&i===0){setFull(true);return;}zoom=levels[clamp(i+step,0,levels.length-1)];document.getElementById('zoom').value=String(zoom);setFull(false);}
 
 function updateSpectatorCamera(dt){let dx=(keys.has('d')||keys.has('arrowright')?1:0)-(keys.has('a')||keys.has('arrowleft')?1:0),dy=(keys.has('s')||keys.has('arrowdown')?1:0)-(keys.has('w')||keys.has('arrowup')?1:0);if(touchMove)[dx,dy]=touchMove;if(dx||dy){spectatorFollow=null;spectatorSquadFollow=null;if(fullMap)setFull(false);const d=Math.hypot(dx,dy),v=clamp(560/renderScale,35,220);spectatorCenter.x=clamp(spectatorCenter.x+dx/d*v*dt,0,W);spectatorCenter.y=clamp(spectatorCenter.y+dy/d*v*dt,0,H);}else if(spectatorSquadFollow){spectatorCenter=squadCenter(spectatorSquadFollow);}else if(spectatorFollow!==null){const b=bots.find(b=>b.id===spectatorFollow);if(b&&alive(b))spectatorCenter={x:b.x,y:b.y};}camera();}
-function updateSpectatorHUD(){const blue=bots.filter(b=>b.team===BLUE_TEAM&&alive(b)).length,red=bots.filter(b=>b.team===RED_TEAM&&alive(b)).length,follow=bots.find(b=>b.id===spectatorFollow),secs=Math.floor(spectatorElapsed);document.getElementById('spectatorTime').textContent=Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0')+(spectatorPaused?' · paused':'');document.getElementById('spectatorBlue').textContent=blue+'/'+teamSize+' active · '+(spectatorTags[BLUE_TEAM]||0)+' tags';document.getElementById('spectatorRed').textContent=red+'/'+teamSize+' active · '+(spectatorTags[RED_TEAM]||0)+' tags';document.getElementById('spectatorFollow').textContent=spectatorSquadFollow?(spectatorSquadFollow.team===BLUE_TEAM?'Blue ':'Red ')+squadLabel(spectatorSquadFollow):follow?(follow.team===BLUE_TEAM?'Blue ':'Red ')+follow.botClass+(alive(follow)?'':' · respawning'):'Free camera';const squad=spectatorSquadFollow||(follow&&squadOf(follow));document.getElementById('spectatorSquadLine').hidden=!squad;if(squad){const live=squad.members.filter(alive).length;document.getElementById('spectatorSquad').textContent=squadSector(squad)+' · '+live+'/'+squad.members.length+' active'+(squad.scatterShell?' · scattering':squad.retreating?' · defensive regroup':'')+(squad.neighborPlan?(squad.neighborPlan.support===squad?' · supporting '+squadLabel(squad.neighborPlan.maneuver):' · '+squad.neighborPlan.mode+' with '+squadLabel(squad.neighborPlan.support)):'')+(squad.coverPlan&&!squad.scatterShell?' · cover '+squad.members.filter(b=>alive(b)&&b.covering).length:'');}document.getElementById('spectatorPause').disabled=!!domWinner;}
+function updateSpectatorHUD(){const blue=bots.filter(b=>b.team===BLUE_TEAM&&alive(b)).length,red=bots.filter(b=>b.team===RED_TEAM&&alive(b)).length,follow=bots.find(b=>b.id===spectatorFollow),secs=Math.floor(spectatorElapsed);document.getElementById('spectatorTime').textContent=Math.floor(secs/60)+':'+String(secs%60).padStart(2,'0')+(spectatorPaused?' · paused':'');document.getElementById('spectatorBlue').textContent=blue+'/'+teamSize+' active · '+(spectatorTags[BLUE_TEAM]||0)+' tags';document.getElementById('spectatorRed').textContent=red+'/'+teamSize+' active · '+(spectatorTags[RED_TEAM]||0)+' tags';document.getElementById('spectatorFollow').textContent=spectatorSquadFollow?(spectatorSquadFollow.team===BLUE_TEAM?'Blue ':'Red ')+squadLabel(spectatorSquadFollow):follow?(follow.team===BLUE_TEAM?'Blue ':'Red ')+follow.botClass+(alive(follow)?'':' · respawning'):'Free camera';const squad=spectatorSquadFollow||(follow&&squadOf(follow));document.getElementById('spectatorSquadLine').hidden=!squad;if(squad){const live=squad.members.filter(alive).length;document.getElementById('spectatorSquad').textContent=squadSector(squad)+' · '+live+'/'+squad.members.length+' active'+(squad.scatterShell?' · scattering':squad.retreating?' · defensive regroup':gameMode==='domination'&&squad.domOpportunityLane===squad.lane&&simTime<squad.domOpportunityUntil?' · open point':'')+(squad.neighborPlan?(squad.neighborPlan.support===squad?' · supporting '+squadLabel(squad.neighborPlan.maneuver):' · '+squad.neighborPlan.mode+' with '+squadLabel(squad.neighborPlan.support)):'')+(squad.coverPlan&&!squad.scatterShell?' · cover '+squad.members.filter(b=>alive(b)&&b.covering).length:'');}document.getElementById('spectatorPause').disabled=!!domWinner;}
 document.getElementById('viewMode').onchange=e=>selectViewMode(e.target.value);document.getElementById('teamSize').onchange=e=>selectTeamSize(e.target.value);document.getElementById('spectatorPause').onclick=toggleSpectatorPause;
 mini.addEventListener('pointerdown',e=>{if(!spectating)return;e.preventDefault();const r=mini.getBoundingClientRect();spectatorFocus((e.clientX-r.left)*W/r.width,(e.clientY-r.top)*H/r.height);});
 document.getElementById('gameMode').onchange=e=>selectGameMode(e.target.value);document.getElementById('botSkill').onchange=e=>selectBotSkill(e.target.value);
