@@ -532,7 +532,7 @@ function planDefenseGoal(b,s,reserved,threat){
    let score=domDistance(p,preferred)+Math.max(0,DEFENSIVE_REGROUP.min-back)*2;
    for(const q of reserved){const gap=domDistance(p,q);score+=Math.max(0,DEFENSIVE_REGROUP.spacing-gap)*3+(gap<2?25:0);}
    for(const mate of bots)if(mate!==b&&mate.team===b.team&&mate.squad!==s&&alive(mate)&&mate.defenseGoal){const gap=domDistance(p,mate.defenseGoal);score+=Math.max(0,8-gap)*2;}
-   for(const shell of mortarShells)if(!shell.done&&shell.impactAt>simTime)score+=Math.max(0,MORTAR.falloff+3-domDistance(p,shell))*4;
+   for(const shell of mortarShells)if(mortarVisibleTo(shell,b.team))score+=Math.max(0,MORTAR.falloff+3-domDistance(p,shell))*4;
    // Nearby cover is desirable, but reachability and spacing take precedence.
    let cover=0;for(const [dx,dy] of dirs){const x=Math.round(p.x+dx*4),y=Math.round(p.y+dy*4);if(inMap(x,y)&&terrain[index(x,y)]===2)cover++;}
    score-=Math.min(cover,4)*1.2;ranked.push({p,score});
@@ -1465,7 +1465,7 @@ function resetTrenches(){trenches=[];trenchGrid=new Uint8Array(W*H);trenchReview
 function diggingAtGoal(p){return !!(p.digSite&&p.digGoal&&alive(p)&&domDistance(p,p.digGoal)<=ARRIVAL+.15&&trenchContains(p.digSite,p));}
 function trenchThreat(p){
  if(simTime-(p.trenchThreatAt??-Infinity)<2.4)return true;
- if(p===player)return mortarShells.some(shell=>activeShell(shell)&&domDistance(p,shell)<=MORTAR.falloff+MORTAR.dispersion*.5+3);
+ if(p===player)return mortarShells.some(shell=>mortarVisibleTo(shell,p.team)&&domDistance(p,shell)<=MORTAR.falloff+MORTAR.dispersion*.5+3);
  const squad=squadOf(p);
  return p.pressure>.48||p.dodgeGoal||p.incomingFire&&simTime-p.incomingFire.at<1.3||squad?.retreating||squad?.scatterShell||squad?.coverPlan||squad?.neighborPlan||p.covering||mortarWarningFor(p)||
    enemyCandidates(p).some(e=>domDistance(e,p)<TRENCH.threatRange)||
@@ -2098,19 +2098,23 @@ function updateMortar(){
  if(!populationEnabled)for(const t of targets)if(t.downUntil!==0&&simTime>=t.downUntil){removeFallenBody(t);t.downUntil=0;t.hp=HEALTH.max;t.expression=freshExpression();}
 }
 function activeShell(shell){return !!shell&&!shell.done&&simTime<shell.impactAt;}
-function mortarExposed(b,shell){
- const radius=MORTAR.falloff+MORTAR.dispersion*.5;
- return domDistance(b,shell)<=radius||domDistance({x:b.x+(b.vx||0)*.6,y:b.y+(b.vy||0)*.6},shell)<=radius;
+// Both teams use the same warning window, independent of AI skill.
+// A friendly round is marked for its entire flight; the opposing team
+// gets only the terminal warning. The actual impact remains randomized.
+const MORTAR_ENEMY_WARNING=1.10;
+function mortarWarningAt(shell,team){
+ return shell.team===team?shell.launched:Math.max(shell.launched,shell.impactAt-MORTAR_ENEMY_WARNING);
 }
+function mortarVisibleTo(shell,team){
+ return activeShell(shell)&&simTime+1e-8>=mortarWarningAt(shell,team);
+}
+// Spectator follows the selected team (R); General uses the commanded team.
+function mortarViewTeam(){return generalMode?BLUE_TEAM:spectating?spectatorTeam:player.team;}
+function mortarVisibleInView(shell){return mortarVisibleTo(shell,mortarViewTeam());}
 function detectsMortar(b,shell){
- if(!activeShell(shell)||!mortarExposed(b,shell))return false;
- // Stable variation per warning/character; no constant re-rolls and no access
- // to the shell's hidden actual impact coordinates.
- const hash=Math.imul((b.slot+1)^(b.team===BLUE_TEAM?123:789),2654435761)^Math.imul(Math.round(shell.launched*100),1597334677);
- const attention=(hash>>>0)/4294967296;
- const delay=.58+(b.profile.reaction*1.1+attention*.83+Math.min(2,b.pressure)*.12)*botSkillSettings().reaction;
- const s=squadOf(b),alerted=s?.scatterShell===shell&&simTime>=(s.scatterAt??simTime)+.36;
- return simTime-shell.launched>=delay||alerted;
+ if(!mortarVisibleTo(shell,b.team)||simTime-mortarWarningAt(shell,b.team)<.18+b.profile.reaction*.65)return false;
+ const dist=domDistance(b,shell),future={x:b.x+(b.vx||0)*.65,y:b.y+(b.vy||0)*.65};
+ return dist<=MORTAR.falloff+3+MORTAR.dispersion*.5||domDistance(future,shell)<=MORTAR.falloff+2+MORTAR.dispersion*.5;
 }
 function chooseScatterGoal(b,shell,reserved){
  const origin={x:b.x,y:b.y},remaining=Math.max(0,shell.impactAt-simTime),
@@ -2129,7 +2133,7 @@ function chooseScatterGoal(b,shell,reserved){
    // Avoid the lethal inner ring first, then the rest of the splash area. A member
    // may still be hit if the warning is late or solid terrain blocks the exit.
    let value=hazard*6+Math.max(0,MORTAR.radius+2-d)*25+travel*.45;
-   for(const other of mortarShells)if(other!==shell&&activeShell(other))value+=Math.max(0,MORTAR.falloff+2-domDistance(p,other))*4;
+   for(const other of mortarShells)if(other!==shell&&mortarVisibleTo(other,b.team))value+=Math.max(0,MORTAR.falloff+2-domDistance(p,other))*4;
    for(const q of reserved){const gap=domDistance(p,q);value+=Math.max(0,8-gap)*2.8+(gap<2?18:0);}
    if(distance>MORTAR.falloff+8)value+=travel*.65;
    // Prefer moving outward without crossing the impact center.
@@ -2140,8 +2144,7 @@ function chooseScatterGoal(b,shell,reserved){
 }
 function startSquadScatter(s,shell){
  endNeighborPlan(s.neighborPlan);clearSquadCover(s);s.scatterShell=shell;s.scatterCount++;s.pending=null;s.rallySince=null;s.reviewAt=Math.max(s.reviewAt,shell.impactAt+1.5);
- s.scatterAt=simTime;
- const members=s.members.filter(b=>alive(b)&&detectsMortar(b,shell)).sort((a,b)=>domDistance(a,shell)-domDistance(b,shell)),reserved=[];
+ const members=s.members.filter(alive).sort((a,b)=>domDistance(a,shell)-domDistance(b,shell)),reserved=[];
  for(const b of members)interruptSquadCrew(b);
  for(const b of members){
    const goal=chooseScatterGoal(b,shell,reserved);reserved.push(goal);b.dodgeGoal=null;b.incomingFire=null;b.evadeShell=shell;b.evadeGoal=goal;
@@ -2155,17 +2158,12 @@ function updateSquadScatter(){
    if(threat&&(!s.scatterShell||threat.impactAt<s.scatterShell.impactAt))startSquadScatter(s,threat);
  }
 }
-function mortarWarningFor(b){
- if(activeShell(b.evadeShell))return b.evadeShell;
- const squad=squadOf(b);
- if(activeShell(squad?.scatterShell)&&detectsMortar(b,squad.scatterShell))return squad.scatterShell;
- return mortarShells.find(s=>detectsMortar(b,s));
-}
+function mortarWarningFor(b){const squad=squadOf(b);return activeShell(squad?.scatterShell)?squad.scatterShell:mortarShells.find(s=>detectsMortar(b,s));}
 function evadeMortar(b){
  const danger=mortarWarningFor(b);
  // Catch an individually exposed unit, including one which has just respawned.
  if(danger&&b.evadeShell!==danger){
-   b.evadeShell=danger;b.evadeGoal=chooseScatterGoal(b,danger,(squadOf(b)?.members??[]).filter(m=>m!==b&&m.evadeShell===danger&&m.evadeGoal).map(m=>m.evadeGoal));b.state='evading';b.orderKind='scatter';b.path=[];b.pathTarget=null;b.pathAt=0;
+   b.evadeShell=danger;b.evadeGoal=chooseScatterGoal(b,danger,[]);b.state='evading';b.orderKind='scatter';b.path=[];b.pathTarget=null;b.pathAt=0;
  }
  if(activeShell(b.evadeShell)&&b.evadeGoal){
    b.state='evading';b.orderKind='scatter';if(moveToPosition(b,b.evadeGoal)){b.moveDirection=null;}else if(b.moveDirection!==null)b.d=b.moveDirection;return true;
@@ -2543,10 +2541,11 @@ function drawMortarShadow(s){
 }
 function drawMortarAirborne(){
  for(const s of mortarShells){
+   if(!mortarVisibleInView(s))continue;
    const t=mortarFlightProgress(s),p=mortarFlightPose(s,t);
    // The trail traces earlier airborne positions, never the ground path.
    for(let i=7;i>=1;i--){
-     const past=t-i*.022;if(past<0)continue;
+     const past=t-i*.022;if(past<0||(s.launched+past*(s.impactAt-s.launched))<mortarWarningAt(s,mortarViewTeam()))continue;
      const q=mortarFlightPose(s,past),opacity=(1-i/8)*.55;
      pixel(q.x,q.screenY,'rgba(255,228,166,'+opacity.toFixed(2)+')');
      if(i<=2)pixel(q.x,q.screenY+1,'rgba(211,218,203,.36)');
@@ -2595,7 +2594,12 @@ function drawMortarExplosion(e){
  }
 }
 function drawMortarGround(){
- for(const s of mortarShells){const color=Math.floor(simTime*5)%2===0?'#ff684d':'#ffd98b';drawMortarTarget(s,color);drawMortarShadow(s);}
+ for(const s of mortarShells){
+   if(!mortarVisibleInView(s))continue;
+   const friendly=s.team===mortarViewTeam(),flash=Math.floor(simTime*5)%2===0;
+   const color=friendly?(flash?'#8be2ff':'#b6eaff'):(flash?'#ff684d':'#ffd98b');
+   drawMortarTarget(s,color);drawMortarShadow(s);
+ }
  for(const e of mortarEffects)drawMortarExplosion(e);
 }
 function drawBotMortarCrews(){
@@ -2668,7 +2672,7 @@ function drawDominationMinimap(mx,my){
  if(gameMode!=='domination')return;
  for(const z of domZones){const x=Math.round(z.x*mx),y=Math.round(z.y*my),w=Math.max(5,Math.round(DOM.radius*2*mx)),h=Math.max(5,Math.round(DOM.radius*2*my));mc.fillStyle='#182a23';mc.fillRect(x-Math.floor(w/2)-1,y-Math.floor(h/2)-1,w+2,h+2);mc.fillStyle=domColor(z);mc.fillRect(x-Math.floor(w/2),y-Math.floor(h/2),w,h);mc.fillStyle='#26352b';const pattern=DOM_GLYPHS[z.label];for(let yy=0;yy<5;yy++)for(let xx=0;xx<3;xx++)if(pattern[yy][xx]==='#')mc.fillRect(x-1+xx,y-2+yy,1,1);}
 }
-function render(){updateDominationUI();if(spectating)updateSpectatorHUD();else {const elev=elevationAt(player.x,player.y),heightLabel=onRamp(player.x,player.y)?'Slope '+elev.toFixed(1):'Level '+Math.round(elev),heightEl=document.getElementById('heightValue');if(heightEl.textContent!==heightLabel)heightEl.textContent=heightLabel;updateStaminaUI();updateMortarUI();updateReconUI();updateInfantryUI();updateTrenchUI();}ctx.imageSmoothingEnabled=false;const sx=Math.floor(cam.x),sy=Math.floor(cam.y),sw=Math.min(W-sx,Math.ceil(viewW+cam.x-sx)),sh=Math.min(H-sy,Math.ceil(viewH+cam.y-sy));ctx.drawImage(map,sx,sy,sw,sh,Math.round((sx-cam.x)*renderScale),Math.round((sy-cam.y)*renderScale),sw*renderScale,sh*renderScale);drawDominationZones();drawTrenches();drawInfrastructure();drawGeneralOrders();drawFallenBodies();drawMortarGround();visibleBots=0;if(populationEnabled){for(const b of bots){if(!alive(b)||b.x<cam.x-4||b.y<cam.y-4||b.x>cam.x+viewW+4||b.y>cam.y+viewH+4)continue;drawCharacter(b,b.team);visibleBots++;}}else{for(let t of targets){if(!alive(t))continue;drawCharacter(t,RED_TEAM);}}if(!spectating&&alive(player))drawCharacter(player,BLUE_TEAM);if(generalMode){const selected=generalSquad();if(selected)for(const b of selected.members)if(alive(b))ringPixels(b,4,'#d1f2ff',true);}else if(spectating&&(spectatorFollow!==null||spectatorSquadFollow)){const b=bots.find(b=>b.id===spectatorFollow);if(b&&alive(b))ringPixels(b,5,'#fff1b3',true);const squad=spectatorSquadFollow||(b&&squadOf(b));if(squad)for(const mate of squad.members){if(mate===b||!alive(mate)||mate.x<cam.x-6||mate.x>cam.x+viewW+6||mate.y<cam.y-6||mate.y>cam.y+viewH+6)continue;ringPixels(mate,4,'#b3d7c5',true);}}drawMortarCrew();drawBotMortarCrews();drawReconTrails();for(let b of bullets){if(b.recon||b.x<cam.x-3||b.x>cam.x+viewW+3||b.y<cam.y-3||b.y>cam.y+viewH+3)continue;pixel(b.x,b.y,b.team===RED_TEAM?'#ff9384':'#a9e7ff');pixel(b.x-b.vx*.012,b.y-b.vy*.012,b.team===RED_TEAM?'#e56f57':'#72bedb');}for(let s of sparks)pixel(s.x,s.y,s.color);drawMortarAirborne();drawReconReticle();document.getElementById('position').textContent=`X ${Math.round(spectating?spectatorCenter.x:player.x)} · Y ${Math.round(spectating?spectatorCenter.y:player.y)}`;mc.imageSmoothingEnabled=false;mc.drawImage(map,0,0,mini.width,mini.height);const mx=mini.width/W,my=mini.height/H;drawDominationMinimap(mx,my);for(const o of infrastructure){mc.fillStyle=o.kind==='sandbag'?'#9b815b':o.kind==='supply'?'#f2ce76':'#d6f1da';mc.fillRect(Math.round(o.x*mx),Math.round(o.y*my),2,2);}if(generalMode)for(const s of squadPlans){if(s.generalOrder){mc.fillStyle=s.index===generalSelected?'#ffffff':'#98c6fc';mc.fillRect(Math.round(s.generalOrder.x*mx)-1,Math.round(s.generalOrder.y*my)-1,3,3);}}for(const tr of trenches)if(tr.complete){mc.fillStyle='#544638';mc.fillRect(tr.x0*mx,tr.y0*my,Math.max(1,tr.w*mx),Math.max(1,tr.h*my));}if(populationEnabled){for(const b of bots){if(!alive(b))continue;mc.fillStyle=b.team;mc.fillRect(clamp(Math.round(b.x*mx),0,mini.width-1),clamp(Math.round(b.y*my),0,mini.height-1),1,1);}}for(const s of mortarShells){mc.strokeStyle='#ff866c';mc.strokeRect((s.x-MORTAR.radius)*mx,(s.y-MORTAR.radius)*my,MORTAR.radius*2*mx,MORTAR.radius*2*my);}mc.strokeStyle='#f3f3e7';mc.lineWidth=.75;mc.strokeRect(cam.x*mx,cam.y*my,viewW*mx,viewH*my);if(!spectating&&alive(player)){mc.fillStyle='#ffffff';mc.fillRect(Math.round(player.x*mx)-1,Math.round(player.y*my)-1,3,3);mc.fillStyle='#2264f0';mc.fillRect(Math.round(player.x*mx),Math.round(player.y*my),1,1);}}
+function render(){updateDominationUI();if(spectating)updateSpectatorHUD();else {const elev=elevationAt(player.x,player.y),heightLabel=onRamp(player.x,player.y)?'Slope '+elev.toFixed(1):'Level '+Math.round(elev),heightEl=document.getElementById('heightValue');if(heightEl.textContent!==heightLabel)heightEl.textContent=heightLabel;updateStaminaUI();updateMortarUI();updateReconUI();updateInfantryUI();updateTrenchUI();}ctx.imageSmoothingEnabled=false;const sx=Math.floor(cam.x),sy=Math.floor(cam.y),sw=Math.min(W-sx,Math.ceil(viewW+cam.x-sx)),sh=Math.min(H-sy,Math.ceil(viewH+cam.y-sy));ctx.drawImage(map,sx,sy,sw,sh,Math.round((sx-cam.x)*renderScale),Math.round((sy-cam.y)*renderScale),sw*renderScale,sh*renderScale);drawDominationZones();drawTrenches();drawInfrastructure();drawGeneralOrders();drawFallenBodies();drawMortarGround();visibleBots=0;if(populationEnabled){for(const b of bots){if(!alive(b)||b.x<cam.x-4||b.y<cam.y-4||b.x>cam.x+viewW+4||b.y>cam.y+viewH+4)continue;drawCharacter(b,b.team);visibleBots++;}}else{for(let t of targets){if(!alive(t))continue;drawCharacter(t,RED_TEAM);}}if(!spectating&&alive(player))drawCharacter(player,BLUE_TEAM);if(generalMode){const selected=generalSquad();if(selected)for(const b of selected.members)if(alive(b))ringPixels(b,4,'#d1f2ff',true);}else if(spectating&&(spectatorFollow!==null||spectatorSquadFollow)){const b=bots.find(b=>b.id===spectatorFollow);if(b&&alive(b))ringPixels(b,5,'#fff1b3',true);const squad=spectatorSquadFollow||(b&&squadOf(b));if(squad)for(const mate of squad.members){if(mate===b||!alive(mate)||mate.x<cam.x-6||mate.x>cam.x+viewW+6||mate.y<cam.y-6||mate.y>cam.y+viewH+6)continue;ringPixels(mate,4,'#b3d7c5',true);}}drawMortarCrew();drawBotMortarCrews();drawReconTrails();for(let b of bullets){if(b.recon||b.x<cam.x-3||b.x>cam.x+viewW+3||b.y<cam.y-3||b.y>cam.y+viewH+3)continue;pixel(b.x,b.y,b.team===RED_TEAM?'#ff9384':'#a9e7ff');pixel(b.x-b.vx*.012,b.y-b.vy*.012,b.team===RED_TEAM?'#e56f57':'#72bedb');}for(let s of sparks)pixel(s.x,s.y,s.color);drawMortarAirborne();drawReconReticle();document.getElementById('position').textContent=`X ${Math.round(spectating?spectatorCenter.x:player.x)} · Y ${Math.round(spectating?spectatorCenter.y:player.y)}`;mc.imageSmoothingEnabled=false;mc.drawImage(map,0,0,mini.width,mini.height);const mx=mini.width/W,my=mini.height/H;drawDominationMinimap(mx,my);for(const o of infrastructure){mc.fillStyle=o.kind==='sandbag'?'#9b815b':o.kind==='supply'?'#f2ce76':'#d6f1da';mc.fillRect(Math.round(o.x*mx),Math.round(o.y*my),2,2);}if(generalMode)for(const s of squadPlans){if(s.generalOrder){mc.fillStyle=s.index===generalSelected?'#ffffff':'#98c6fc';mc.fillRect(Math.round(s.generalOrder.x*mx)-1,Math.round(s.generalOrder.y*my)-1,3,3);}}for(const tr of trenches)if(tr.complete){mc.fillStyle='#544638';mc.fillRect(tr.x0*mx,tr.y0*my,Math.max(1,tr.w*mx),Math.max(1,tr.h*my));}if(populationEnabled){for(const b of bots){if(!alive(b))continue;mc.fillStyle=b.team;mc.fillRect(clamp(Math.round(b.x*mx),0,mini.width-1),clamp(Math.round(b.y*my),0,mini.height-1),1,1);}}for(const s of mortarShells){if(!mortarVisibleInView(s))continue;mc.strokeStyle=s.team===mortarViewTeam()?'#8be2ff':'#ff866c';mc.strokeRect((s.x-MORTAR.radius)*mx,(s.y-MORTAR.radius)*my,MORTAR.radius*2*mx,MORTAR.radius*2*my);}mc.strokeStyle='#f3f3e7';mc.lineWidth=.75;mc.strokeRect(cam.x*mx,cam.y*my,viewW*mx,viewH*my);if(!spectating&&alive(player)){mc.fillStyle='#ffffff';mc.fillRect(Math.round(player.x*mx)-1,Math.round(player.y*my)-1,3,3);mc.fillStyle='#2264f0';mc.fillRect(Math.round(player.x*mx),Math.round(player.y*my),1,1);}}
 // Real-time UI/camera runs once per animation frame. Fast-forward repeats
 // bounded ordinary simulation steps, rather than multiplying a single physics
 // step (which could skip collision checks, shot timing, and AI reactions).
