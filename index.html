@@ -21,6 +21,15 @@ function cover(x,y,w,h,palette){const [dark,top,light]=palette;rect(x+1,y+2,w,h,
 const WOOD=['#745238','#c49a62','#e2bf82'],BLUE=['#2d5774','#518fb4','#84bed5'],RED=['#794842','#c56b55','#eea389'],NEUTRAL=['#576157','#919b86','#b4c4a6'],YELLOW=['#887042','#d2ad53','#f1dc8b'];
 const MAP_NAMES={arena:'PAINTBALL FIELD',forest:'FOREST',desert:'DESERT',oasis:'OASIS'};
 let currentMap='arena',dominationLayout=false;
+const DOM_SITES={
+ arena:[[154,72],[195,245],[265,48],[290,157],[323,270],[451,100],[444,250]],
+ forest:[[167,65],[177,246],[307,45],[280,160],[310,271],[418,95],[446,238]],
+ desert:[[171,75],[160,237],[306,47],[292,163],[319,266],[434,99],[449,244]],
+ oasis:[[157,72],[190,242],[282,44],[313,165],[320,275],[432,101],[426,235]]
+};
+function nearLandmark(x,y,r=20){return DOM_SITES[currentMap].some(([cx,cy])=>Math.hypot(x-cx,y-cy)<r);}
+function patchWeight(x,y,patches){let weight=.12;for(const [cx,cy,rx,ry,w] of patches){const d=((x-cx)/rx)**2+((y-cy)/ry)**2;weight+=Math.max(0,1-d)*w;}return Math.min(1,weight);}
+
 function disk(x,y,r,color,block=0){g.fillStyle=color;for(let yy=Math.max(3,y-r);yy<=Math.min(H-4,y+r);yy++)for(let xx=Math.max(3,x-r);xx<=Math.min(W-4,x+r);xx++)if((xx-x)**2+(yy-y)**2<=r*r){g.fillRect(xx,yy,1,1);if(block)terrain[index(xx,yy)]=block;}}
 function oval(cx,cy,rx,ry,color,block=0){g.fillStyle=color;for(let y=Math.max(3,cy-ry-2);y<=Math.min(H-4,cy+ry+2);y++)for(let x=Math.max(3,cx-rx-2);x<=Math.min(W-4,cx+rx+2);x++){const z=((x-cx)/rx)**2+((y-cy)/ry)**2;if(z<1+.055*Math.sin(x*.22+y*.17)){g.fillRect(x,y,1,1);if(block)terrain[index(x,y)]=block;}}}
 function fieldBorder(palette){cover(0,0,W,3,palette);cover(0,H-3,W,3,palette);cover(0,3,3,H-6,palette);cover(W-3,3,3,H-6,palette)}
@@ -50,7 +59,6 @@ function landform(cx,cy,rx,ry,palette,phase=0,flip=0){
    rect(x,y,1,1,color);
  }
 }
-function pairedLandform(x,y,rx,ry,palette,phase=0){landform(x,y,rx,ry,palette,phase);landform(W-1-x,H-1-y,rx,ry,palette,phase,Math.PI);}
 // Separate top-down elevation layer: terraces, continuous ramps, and impassable cliff faces.
 const ELEV_PALETTES={
  arena:['#9bbd76','#c1d494','#698950','#4d6944','#b2cd85'],
@@ -74,7 +82,6 @@ function raisedHill(cx,cy,rx,ry,palette,phase=0,flip=0,levels=2){
    paintElevationCell(x,y,h,corridor&&Math.abs(h-Math.round(h))>.015,palette);
  }
 }
-function pairedHill(x,y,rx,ry,palette,phase=0,levels=2){raisedHill(x,y,rx,ry,palette,phase,0,levels);raisedHill(W-1-x,H-1-y,rx,ry,palette,phase,Math.PI,levels);}
 function finalizeElevation(){
  const cliffs=[];
  for(let y=4;y<H-4;y++)for(let x=4;x<W-4;x++){
@@ -98,27 +105,33 @@ function pathDistance(x,y,paths){
 function paintPaths(paths,width,outer,inner){
  for(const [r,c] of [[width+2,outer],[width,inner]])for(const path of paths)for(let i=1;i<path.length;i++){const a=path[i-1],b=path[i],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])));for(let j=0;j<=n;j++)disk(Math.round(a[0]+(b[0]-a[0])*j/n),Math.round(a[1]+(b[1]-a[1])*j/n),r,c);}
 }
-function mirrorPath(path){return path.map(([x,y])=>[W-1-x,H-1-y]);}
 function makeArena(){
  rect(0,0,W,H,'#83b85e');
- for(const [x,y,rx,ry] of [[135,78,90,57],[300,160,151,72],[465,242,90,57],[135,245,88,45],[465,75,88,45],[300,26,150,18],[300,294,150,18]])oval(x,y,rx,ry,'#a7bd6f');
- const road=[[73,160],[120,160],[183,113],[248,105],[300,93],[355,103],[416,151],[527,160]];
- paintPaths([road,mirrorPath(road)],5,'#abc17d','#c4c18c');scatterGround(4000,['#90be68','#7cad58']);
+ // Distinct yards: the western farmyard and the eastern industrial yard have
+ // different buildings, paths, and cover, with several open connections.
+ for(const [x,y,rx,ry,c] of [[151,65,83,46,'#b1c477'],[191,245,86,43,'#acc27a'],[310,157,121,57,'#aabd6f'],[460,94,85,59,'#8ead61'],[432,250,72,57,'#b8c47b'],[296,40,99,27,'#b6c985'],[338,281,116,23,'#92b36a']])oval(x,y,rx,ry,c);
+ const roads=[[[74,150],[128,138],[181,152],[237,146],[286,164],[343,155],[413,137],[471,156],[527,149]],
+ [[78,53],[130,55],[172,90],[231,66],[279,40],[357,57],[426,81],[510,70]],
+ [[79,263],[133,247],[201,254],[260,226],[320,250],[369,271],[437,240],[526,259]],
+ [[219,68],[213,107],[237,146],[225,186],[260,226]],[[414,137],[397,198],[437,240]]];
+ paintPaths(roads,5,'#b6c78b','#c8c58e');scatterGround(4000,['#90be68','#7cad58','#9cba73']);
  rect(7,10,65,H-20,'#79af91');rect(W-72,10,65,H-20,'#c5a07c');rect(71,10,1,H-20,'#b7dac1');rect(W-72,10,1,H-20,'#eed0b1');
- const pair=(x,y,w,h,p)=>{cover(x,y,w,h,p);cover(W-x-w,H-y-h,w,h,p)};
- const buildings=(x,y,w,h,p)=>{building(x,y,w,h,p);building(W-x-w,H-y-h,w,h,p);};
- // A central warehouse, separate yards and long freestanding walls leave distinct routes through the compound.
- building(270,dominationLayout?96:117,60,31,NEUTRAL);building(270,dominationLayout?193:173,60,30,NEUTRAL);
- buildings(185,49,59,45,WOOD);buildings(133,188,53,44,NEUTRAL);
- buildings(231,243,41,39,YELLOW);
- pair(117,104,68,5,NEUTRAL);pair(214,99,6,25,NEUTRAL);pair(174,158,6,28,WOOD);pair(192,235,35,5,NEUTRAL);
- for(const y of [36,112,188,260]){cover(79,y,4,23,BLUE);cover(W-83,H-y-23,4,23,RED);}
- pairedHill(258,81,24,24,ELEV_PALETTES.arena,.7,1);
+ // Two unlike large buildings, not an identical pair.
+ building(195,96,61,35,WOOD);building(365,178,68,41,NEUTRAL);
+ building(109,174,45,43,NEUTRAL);building(407,26,63,35,YELLOW);
+ building(305,dominationLayout?93:103,47,dominationLayout?23:31,NEUTRAL);
+ building(250,216,43,26,WOOD);building(482,185,29,34,WOOD);
+ for(const [x,y,w,h,c] of [[104,107,55,5,WOOD],[174,114,5,31,WOOD],[148,219,28,5,NEUTRAL],[243,175,5,25,NEUTRAL],[276,202,29,5,WOOD],[358,74,5,25,NEUTRAL],[397,130,29,5,YELLOW],[457,149,44,5,NEUTRAL],[459,205,5,25,NEUTRAL],[398,284,48,5,WOOD]])if(spaceFor(x,y,w,h,2))cover(x,y,w,h,c);
+ for(const [x,y,h,c] of [[79,29,19,BLUE],[79,114,24,BLUE],[79,198,25,BLUE],[79,274,15,BLUE],[517,43,25,RED],[517,128,18,RED],[517,204,23,RED],[517,275,18,RED]])cover(x,y,4,h,c);
+ raisedHill(269,92,23,19,ELEV_PALETTES.arena,.7,0,1);
+ raisedHill(376,237,29,18,ELEV_PALETTES.arena,2.1,.7,1);
  const shapes=[[13,7,WOOD],[8,17,NEUTRAL],[18,6,WOOD],[7,19,YELLOW],[16,5,WOOD],[5,17,NEUTRAL],[5,13,NEUTRAL],[11,7,YELLOW],[6,5,YELLOW]];
- for(let n=0,placed=0;n<2500&&placed<39;n++){
-   const [w,h,p]=shapes[Math.floor(rand()*shapes.length)],x=91+(rand()*(W/2-99-w)|0),y=9+(rand()*(H-18-h)|0),mx=W-x-w,my=H-y-h;
-   if(pathDistance(x+w/2,y+h/2,[road,mirrorPath(road)])<Math.max(w,h)/2+5)continue;
-   if(!spaceFor(x,y,w,h,6)||!spaceFor(mx,my,w,h,6))continue;pair(x,y,w,h,p);placed++;
+ // Seeded, independently placed small obstacles. Leave lanes and landmark
+ // centers navigable, but keep the clutter varied between areas.
+ for(let n=0,placed=0;n<3500&&placed<74;n++){
+   const [w,h,c]=shapes[Math.floor(rand()*shapes.length)],x=91+(rand()*(W-182-w)|0),y=9+(rand()*(H-18-h)|0),cx=x+w/2,cy=y+h/2;
+   if(pathDistance(cx,cy,roads)<Math.max(w,h)/2+4||nearLandmark(cx,cy,dominationLayout?24:17)||!spaceFor(x,y,w,h,6))continue;
+   cover(x,y,w,h,c);placed++;
  }
  fieldBorder(NEUTRAL);
 }
@@ -127,37 +140,55 @@ function palm(x,y,r){disk(x+1,y+1,r,'#78974b');disk(x,y,1,'#927344',2);rect(x-2,
 function rock(x,y,r){disk(x+1,y+1,r,'#b28e5e');disk(x,y,r,'#8c8067',2);for(let yy=y-r;yy<=y+r;yy++)for(let xx=x-r;xx<=x+r;xx++)if(inMap(xx,yy)&&(xx-x)**2+(yy-y)**2<=r*r)coverLevel[index(xx,yy)]=1;disk(x-1,y-1,Math.max(1,r-1),'#b0a187');rect(x-1,y-1,1,1,'#d7c4a0');}
 function makeForest(){
  rect(0,0,W,H,'#669b52');
- for(const [x,y,rx,ry,c] of [[145,78,78,58,'#5b8d49'],[455,242,78,58,'#5b8d49'],[138,245,72,58,'#73a85a'],[462,75,72,58,'#73a85a'],[300,160,48,36,'#92b969'],[235,93,45,40,'#5b8d49'],[365,227,45,40,'#5b8d49']])oval(x,y,rx,ry,c);
- const north=[[4,57],[91,57],[145,32],[194,37],[242,38],[275,65],[324,77],[382,48],[441,46],[509,65],[595,65]];
- const fork=[[4,160],[100,160],[155,150],[205,124],[245,111],[265,89],[275,65]];
- const southFork=[[155,150],[211,178],[241,222],[267,249],[289,254]];
- const paths=[north,mirrorPath(north),fork,mirrorPath(fork),southFork,mirrorPath(southFork)];
- paintPaths(paths,4,'#85ad65','#a9b579');scatterGround(3900,['#76a75b','#5c914c','#8dbb69']);
- raisedHill(300,159,dominationLayout?52:31,60,ELEV_PALETTES.forest,1.3,0,dominationLayout?1:2);
- pairedHill(202,78,47,24,ELEV_PALETTES.forest,2.2,2);
- pairedHill(156,229,39,28,ELEV_PALETTES.forest,.7,1);
- pairedLandform(250,258,18,24,FOREST_STONE,1.6);
- const positions=[];for(let i=0;i<17000&&positions.length<390;i++){const x=76+(rand()*(W/2-80)|0),y=7+(rand()*(H-14)|0),r=2+(rand()*3|0),mx=W-1-x,my=H-1-y;if(pathDistance(x,y,paths)<r+5||pathDistance(mx,my,paths)<r+5||!spaceFor(x-r,y-r,2*r+1,2*r+1,1)||!spaceFor(mx-r,my-r,2*r+1,2*r+1,1))continue;if(positions.some(p=>{const gap=(r+p.r+1)**2;return (x-p.x)**2+(y-p.y)**2<gap||(mx-p.x)**2+(my-p.y)**2<gap;}))continue;positions.push({x,y,r});}
- const trees=positions.flatMap(p=>[p,{x:W-1-p.x,y:H-1-p.y,r:p.r}]).sort((a,b)=>a.y-b.y);for(const p of trees)forestTree(p.x,p.y,p.r);fieldBorder(['#3b6240','#59834e','#83a96b']);
+ for(const [x,y,rx,ry,c] of [[124,63,85,45,'#5b8d49'],[219,116,56,47,'#477e43'],[157,250,83,43,'#79a85e'],[450,248,93,61,'#528747'],[469,62,63,44,'#76a956'],[288,159,65,46,'#9abb6d'],[365,82,52,37,'#5d944d'],[324,279,66,26,'#8ab566']])oval(x,y,rx,ry,c);
+ const paths=[
+ [[4,55],[82,56],[134,35],[195,53],[248,32],[306,46],[355,66],[405,82],[475,55],[595,65]],
+ [[4,160],[99,151],[147,169],[202,137],[244,153],[282,159],[340,145],[400,166],[460,159],[595,161]],
+ [[4,264],[100,265],[159,244],[222,261],[271,231],[335,273],[398,250],[482,269],[595,256]],
+ [[147,169],[171,116],[195,53]],[[222,261],[237,198],[244,153],[248,32]],[[355,66],[340,145],[370,210],[398,250]],[[460,159],[450,116],[405,82]]];
+ paintPaths(paths,4,'#85ad65','#a9b579');scatterGround(3900,['#76a75b','#5c914c','#8dbb69','#83a65c']);
+ raisedHill(283,159,dominationLayout?49:34,dominationLayout?47:55,ELEV_PALETTES.forest,1.3,.4,dominationLayout?1:2);
+ raisedHill(187,102,39,25,ELEV_PALETTES.forest,2.2,0,2);
+ raisedHill(438,195,36,28,ELEV_PALETTES.forest,.8,1.2,1);
+ raisedHill(118,213,28,19,ELEV_PALETTES.forest,.7,.3,1);
+ raisedHill(382,108,24,17,ELEV_PALETTES.forest,2.8,.7,1);
+ landform(251,279,17,20,FOREST_STONE,1.6,.3);landform(476,126,22,13,FOREST_STONE,2.1,1);
+ const patches=[[120,59,95,68,.95],[198,151,77,65,.9],[474,247,100,77,.95],[390,57,90,60,.8],[139,278,73,54,.55],[347,214,65,49,.75],[485,112,71,61,.65]];
+ const trees=[];
+ for(let i=0;i<23000&&trees.length<690;i++){
+   const x=77+(rand()*(W-154)|0),y=7+(rand()*(H-14)|0),r=2+(rand()*3|0);
+   if(rand()>patchWeight(x,y,patches)||pathDistance(x,y,paths)<r+4||nearLandmark(x,y,dominationLayout?15:10)||!spaceFor(x-r,y-r,2*r+1,2*r+1,1))continue;
+   if(trees.some(p=>{const dx=x-p.x,dy=y-p.y;return dx*dx+dy*dy<(r+p.r+1)**2;}))continue;
+   trees.push({x,y,r});forestTree(x,y,r);
+ }
+ fieldBorder(['#3b6240','#59834e','#83a96b']);
 }
 function desertBase(){
  rect(0,0,W,H,'#e5c28a');
- for(const [x,y,rx,ry,c] of [[150,58,100,35,'#efcf96'],[450,262,100,35,'#efcf96'],[160,235,112,47,'#d9b57d'],[440,85,112,47,'#d9b57d'],[300,155,80,40,'#efcf96']])oval(x,y,rx,ry,c);
- for(let x=15;x<W-15;x++){const y=Math.round(83+14*Math.sin(x*.035)+5*Math.sin(x*.085));rect(x,y,1,1,'#d5ae73');rect(W-1-x,H-1-y,1,1,'#d5ae73');}
+ for(const [x,y,rx,ry,c] of [[142,62,100,37,'#efcf96'],[203,246,104,48,'#d9b57d'],[416,53,130,32,'#eed29f'],[468,221,91,48,'#dcb982'],[313,158,89,36,'#efcf96'],[338,281,113,27,'#d7b077']])oval(x,y,rx,ry,c);
+ // Separate winding dune marks of different length and orientation.
+ for(let x=19;x<361;x++){const y=Math.round(60+14*Math.sin(x*.027)+5*Math.sin(x*.08));rect(x,y,1,1,'#d5ae73');}
+ for(let x=247;x<581;x++){const y=Math.round(249+17*Math.sin(x*.023+.7)+4*Math.sin(x*.09));rect(x,y,1,1,'#ceaa73');}
  scatterGround(4500,['#d9b57d','#efd1a0','#eccc93']);
 }
-function pairedRocks(items){for(const [x,y,r] of items){const mx=W-1-x,my=H-1-y;if(spaceFor(x-r,y-r,r*2+1,r*2+1,1)&&spaceFor(mx-r,my-r,r*2+1,r*2+1,1)){rock(x,y,r);rock(mx,my,r);}}}
+function placeRocks(items){for(const [x,y,r] of items)if(spaceFor(x-r,y-r,r*2+1,r*2+1,1))rock(x,y,r);}
 function makeDesert(){
  desertBase();
- // Two staggered mesas frame an open wash; smaller formations interrupt the outer routes.
- const wash=[[4,166],[93,165],[143,141],[217,151],[280,159],[325,160],[382,168],[455,176],[510,153],[595,153]];
- paintPaths([wash],8,'#e7c994','#efd29e');
- pairedHill(235,101,70,28,ELEV_PALETTES.desert,.9,2);pairedHill(143,208,31,20,ELEV_PALETTES.desert,2.4,1);pairedLandform(278,42,24,11,SAND_STONE,1.5);
- pairedRocks([[92,42,3],[114,186,2],[135,271,3],[150,112,3],[174,57,2],[185,222,3],[212,143,3],[224,280,2],[244,76,2],[255,185,3],[275,40,3],[282,245,2],[96,126,2],[195,300,2],[268,124,3],[233,220,2]]);
+ const wash=[[4,171],[95,153],[150,132],[208,155],[261,169],[323,172],[369,147],[441,153],[504,176],[595,156]];
+ paintPaths([wash],10,'#e7c994','#efd29e');
+ // A long western mesa, an isolated eastern plateau, and an uneven rock shelf.
+ raisedHill(217,103,66,25,ELEV_PALETTES.desert,.9,0,2);
+ raisedHill(403,200,53,34,ELEV_PALETTES.desert,1.8,1.1,2);
+ raisedHill(121,265,30,19,ELEV_PALETTES.desert,2.4,.3,1);
+ raisedHill(480,55,33,23,ELEV_PALETTES.desert,.5,1.4,1);
+ raisedHill(354,104,23,17,ELEV_PALETTES.desert,2.2,.6,1);
+ landform(268,51,22,12,SAND_STONE,1.5,.8);landform(273,230,31,14,SAND_STONE,2.4,1.7);
+ landform(458,141,17,13,SAND_STONE,3.1,.2);
+ placeRocks([[93,42,3],[114,186,2],[135,271,3],[150,112,3],[174,57,2],[185,222,3],[212,143,3],[224,280,2],[244,76,2],[255,185,3],[282,245,2],[96,126,2],[195,300,2],[268,124,3],[233,220,2],[338,70,3],[363,253,3],[373,181,4],[410,242,2],[440,43,2],[460,163,3],[489,187,3],[494,272,4],[473,101,2],[391,42,3],[418,286,4],[510,106,3]]);
  fieldBorder(['#9d835d','#c5a87a','#edcc95']);
 }
-function buildBridge(y){
- let left=W,right=0;const h=18,top=y-Math.floor(h/2);
+function buildBridge(y,h=18){
+ let left=W,right=0;const top=y-Math.floor(h/2);
  for(let yy=top;yy<top+h;yy++)for(let x=3;x<W-3;x++)if(terrain[index(x,yy)]===1){left=Math.min(left,x);right=Math.max(right,x);}
  if(right<=left)return null;
  left-=7;right+=7;const w=right-left+1;
@@ -182,25 +213,31 @@ function buildRaisedCauseway(y){
 }
 function makeOasis(){
  desertBase();
- const lakes=[[300,160,39,67],[280,104,25,43],[319,215,25,43]];
+ const lakes=[[271,104,33,49],[309,156,45,60],[346,219,34,50],[362,246,22,31]];
  for(const [x,y,rx,ry] of lakes)oval(x,y,rx+29,ry+24,'#a6b975');
  for(const [x,y,rx,ry] of lakes)oval(x,y,rx+18,ry+14,'#84b75c');
  for(const [x,y,rx,ry] of lakes)oval(x,y,rx+5,ry+5,'#e8cf8b');
  for(const [x,y,rx,ry] of lakes)oval(x,y,rx,ry,'#39a9b8',1);
  for(const [x,y,rx,ry] of lakes)oval(x,y,rx-5,ry-5,'#2a9baa',1);
- oval(150,70,48,27,'#b5bd79');oval(450,250,48,27,'#b5bd79');oval(145,250,42,30,'#b5bd79');oval(455,70,42,30,'#b5bd79');
- for(let i=0;i<1100;i++){const x=238+(rand()*123|0),y=55+(rand()*211|0);if(terrain[index(x,y)]===1&&rand()<.4)rect(x,y,1,1,'#69c4c8');}
- pairedHill(187,100,37,23,ELEV_PALETTES.oasis,2.4,2);pairedHill(215,254,29,20,ELEV_PALETTES.oasis,1.7,1);
- pairedHill(238,150,22,24,ELEV_PALETTES.oasis,.5,1);
- const bridges=[buildBridge(104),buildRaisedCauseway(160),buildBridge(215)].filter(Boolean),palms=[];
- for(let i=0;i<9000&&palms.length<92;i++){const x=86+(rand()*(W/2-90)|0),y=13+(rand()*(H-26)|0),mx=W-1-x,my=H-1-y;
+ for(const [x,y,rx,ry,c] of [[153,76,60,31,'#b5bd79'],[209,224,63,40,'#a8b872'],[429,91,54,39,'#8fab64'],[469,252,71,27,'#b7c383'],[379,47,38,20,'#b5bd79']])oval(x,y,rx,ry,c);
+ for(let i=0;i<1500;i++){const x=225+(rand()*185|0),y=46+(rand()*245|0);if(inMap(x,y)&&terrain[index(x,y)]===1&&rand()<.4)rect(x,y,1,1,'#69c4c8');}
+ raisedHill(185,118,37,23,ELEV_PALETTES.oasis,2.4,.2,2);
+ raisedHill(224,271,28,20,ELEV_PALETTES.oasis,1.7,.4,1);
+ raisedHill(436,177,43,30,ELEV_PALETTES.oasis,.5,1.3,1);
+ raisedHill(393,73,25,19,ELEV_PALETTES.oasis,2.1,.3,1);
+ // Different-sized crossings follow the winding shoreline; no reflection.
+ const bridges=[buildBridge(89,19),buildRaisedCauseway(165),buildBridge(239,24)].filter(Boolean),palms=[];
+ const patches=[[150,72,64,45,.95],[210,207,55,70,.9],[280,52,49,32,.65],[412,109,65,53,.85],[383,248,55,50,.85],[464,252,61,38,.55]];
+ for(let i=0;i<14000&&palms.length<174;i++){
+   const x=86+(rand()*(W-172)|0),y=13+(rand()*(H-26)|0);
    const shore=Math.min(...lakes.map(([cx,cy,rx,ry])=>Math.abs(Math.hypot((x-cx)/rx,(y-cy)/ry)-1)*Math.min(rx,ry)));
-   const grove=Math.min(Math.hypot(x-150,y-70),Math.hypot(x-145,y-250));
-   if(shore>26&&grove>36)continue;
-   if(bridges.some(p=>[ [x,y],[mx,my] ].some(([xx,yy])=>xx>=p.x-6&&xx<=p.x+p.w+6&&yy>=p.y-5&&yy<=p.y+p.h+5)))continue;
-   if(!spaceFor(x-2,y-2,5,5,0)||!spaceFor(mx-2,my-2,5,5,0)||palms.some(p=>(x-p.x)**2+(y-p.y)**2<45||(mx-p.x)**2+(my-p.y)**2<45))continue;palms.push({x,y});}
- const all=palms.flatMap(p=>[p,{x:W-1-p.x,y:H-1-p.y}]).sort((a,b)=>a.y-b.y);for(const p of all)palm(p.x,p.y,3);
- pairedRocks([[92,42,2],[105,200,3],[132,145,3],[172,174,2],[190,42,2],[213,275,3],[263,49,2],[275,284,3]]);fieldBorder(['#9b805c','#c5a87a','#edcc95']);
+   if(shore>29&&rand()>patchWeight(x,y,patches))continue;
+   if(nearLandmark(x,y,dominationLayout?14:9)||bridges.some(p=>x>=p.x-6&&x<=p.x+p.w+6&&y>=p.y-5&&y<=p.y+p.h+5))continue;
+   if(!spaceFor(x-2,y-2,5,5,0)||palms.some(p=>(x-p.x)**2+(y-p.y)**2<48))continue;
+   palms.push({x,y});palm(x,y,3);
+ }
+ placeRocks([[92,42,2],[105,200,3],[132,145,3],[172,174,2],[190,42,2],[213,275,3],[263,49,2],[275,284,3],[386,57,2],[444,214,3],[463,128,3],[492,262,3],[397,273,2],[410,39,2]]);
+ fieldBorder(['#9b805c','#c5a87a','#edcc95']);
 }
 const MAP_BUILDERS={arena:makeArena,forest:makeForest,desert:makeDesert,oasis:makeOasis};
 // Keep one canonical set of authored terrain layouts, then compact art and collision layers
@@ -330,21 +367,20 @@ function alive(p){return p.downUntil===0}
 function targetable(p){return alive(p)&&simTime>=p.invulnerableUntil}
 function resetEntity(p,x,y,d){removeFallenBody(p);const q=nearest(x,y);Object.assign(p,q,{d,vx:0,vy:0,downUntil:0,invulnerableUntil:simTime+.7,gaitMoving:false,hp:HEALTH.max,expression:freshExpression(),rifle:freshInfantryMagazine(),pistol:freshPistolMagazine()});}
 // Three positional groups per team. Position slots stay reserved even while a bot respawns.
-// West-side route approaches; east-side approaches are their rotated counterparts.
-const MAP_ROUTES={arena:[[286,64],[281,160],[286,238]],forest:[[282,65],[254,148],[282,248]],desert:[[283,57],[282,160],[273,257]],oasis:[[279,103],[254,161],[282,221]]};
-function routeFor(b){const blue=b.team===BLUE_TEAM,r=MAP_ROUTES[currentMap][blue?b.lane:2-b.lane];return {x:mapX(r[0]),y:blue?mapY(r[1]):H-1-mapY(r[1])};}
+// Side-specific approach coordinates: x is depth from that side's spawn,
+// y is the actual map coordinate. Each route follows its local terrain.
+const MAP_ROUTES={
+ arena:{west:[[269,48],[277,158],[282,259]],east:[[264,80],[276,145],[265,249]]},
+ forest:{west:[[278,46],[255,156],[275,240]],east:[[268,70],[282,159],[266,266]]},
+ desert:{west:[[283,55],[280,166],[276,252]],east:[[267,70],[279,154],[265,260]]},
+ oasis:{west:[[247,89],[260,165],[282,239]],east:[[267,89],[250,165],[229,239]]}
+};
+function routeFor(b){const blue=b.team===BLUE_TEAM,r=MAP_ROUTES[currentMap][blue?'west':'east'][b.lane];return {x:mapX(r[0]),y:mapY(r[1])};}
 const LANE_FOR_SLOT=[0,0,0,1,1,1,1,2,2,2],HOLD_RADIUS=7,ARRIVAL=2.25;
 let positionCandidates=[];
 function rebuildPositions(){positionCandidates=navPoints.map((p,i)=>{let nearby=0;for(const [dx,dy] of dirs)for(const distance of [3,6]){const xx=Math.round(p.x+dx*distance),yy=Math.round(p.y+dy*distance);if(inMap(xx,yy)&&terrain[index(xx,yy)]===2)nearby++;}let shieldBlue=0,shieldRed=0;for(let yy=-1;yy<=1;yy++){for(let d=2;d<=8;d++){if(inMap(p.x+d,p.y+yy)&&terrain[index(p.x+d,p.y+yy)]===2){shieldBlue++;break;}}for(let d=2;d<=8;d++){if(inMap(p.x-d,p.y+yy)&&terrain[index(p.x-d,p.y+yy)]===2){shieldRed++;break;}}}let structure=0;for(const [dx,dy] of dirs)for(const d of [10,18]){const x=p.x+dx*d,y=p.y+dy*d;if(inMap(x,y)&&terrain[index(x,y)]===2)structure++;}return {...p,i,nearby,shieldBlue,shieldRed,structure};}).filter(p=>navOpen[p.i]&&navEdges[p.i].length>=3&&p.x>=W/2-145*sizeFactor()&&p.x<=W/2+145*sizeFactor());}
 rebuildPositions();
-// Objectives use the actual navigation graph, so each of the two teams can reach them.
-// Forest's middle point sits just above the ridge; oasis points include both bridge crossings.
-const DOM_SITES={
- arena:[[160,60],[191,242],[300,51],[300,160],[299,268],[408,77],[439,259]],
- forest:[[171,60],[188,250],[300,48],[300,159],[299,271],[411,69],[428,259]],
- desert:[[168,58],[165,240],[300,62],[300,160],[299,257],[434,79],[431,261]],
- oasis:[[157,65],[188,240],[300,46],[300,160],[299,273],[411,79],[442,254]]
-};
+// Objectives follow the authored landforms and distinct clearings; each is reachable.
 const DOM_INITIAL_BLUE=[3,2,4,0,1,5,6],DOM_INITIAL_RED=[3,4,2,6,5,1,0];
 function domInitialLane(team,index){return (team===BLUE_TEAM?DOM_INITIAL_BLUE:DOM_INITIAL_RED)[index%7];}
 function configureDomination(){DOM.radius=Math.round(25*Math.min(1.7,sizeFactor()));DOM.scoreLimit=teamSize===10?500:teamSize===20?600:700;}
@@ -372,26 +408,17 @@ function resetDomination(){
  const full=Math.PI*((DOM.radius-3)/NAV_STEP)**2;
  const eligible=positionCandidates.filter(p=>navComponents[p.i]===component&&component===redComponent&&p.y>=DOM.radius+3&&p.y<=H-DOM.radius-4&&p.x>=DOM.radius+3&&p.x<=W-DOM.radius-4);
  const target=i=>({x:mapX(sites[i][0]),y:mapY(sites[i][1])});
- const apart=(p,extra=[])=>[...chosen.filter(Boolean),...extra].every(q=>domDistance(p,q)>=separation);
- const ranked=(i,extra=[],mirror=null)=>{
-   const t=target(i),loc=mirror??t,limit=mapX(62);
-   function score(p){const open=openCells(p);return domDistance(p,loc)*.95+domDistance(p,t)*.26+Math.max(0,.85-open/full)*DOM.radius*3.3;}
-   // If a landmark is cramped, search farther rather than overlapping another point.
-   let options=eligible.filter(p=>domDistance(p,loc)<=limit&&apart(p,extra)&&openCells(p)>=Math.max(8,full*.36));
-   if(!options.length)options=eligible.filter(p=>apart(p,extra)&&openCells(p)>=Math.max(8,full*.29));
+ const apart=p=>chosen.filter(Boolean).every(q=>domDistance(p,q)>=separation);
+ const ranked=i=>{
+   const t=target(i),limit=mapX(68);
+   function score(p){const open=openCells(p);return domDistance(p,t)*1.12+Math.max(0,.86-open/full)*DOM.radius*3.6;}
+   let options=eligible.filter(p=>domDistance(p,t)<=limit&&apart(p)&&openCells(p)>=Math.max(8,full*.40));
+   if(!options.length)options=eligible.filter(p=>apart(p)&&openCells(p)>=Math.max(8,full*.29));
    return options.map(p=>({p,score:score(p)})).sort((a,b)=>a.score-b.score);
  };
- // Center first, then mirrored pairs, keeping both teams' distances comparable.
- chosen[3]=ranked(3)[0]?.p;
- for(const [i,j] of [[2,4],[0,6],[1,5]]){
-   let best=null;
-   for(const a of ranked(i).slice(0,16)){
-     const reflected={x:W-1-a.p.x,y:H-1-a.p.y},b=ranked(j,[a.p],reflected)[0];
-     if(b){const value=a.score+b.score;if(!best||value<best.value)best={a:a.p,b:b.p,value};}
-   }
-   if(best){chosen[i]=best.a;chosen[j]=best.b;}
- }
- for(let i=0;i<7;i++)if(!chosen[i])chosen[i]=ranked(i)[0]?.p;
+ // Reserve the middle crossing/clearing, then locate each differently placed
+ // landmark independently. Separation and connected ground still take priority.
+ for(const i of [3,2,4,0,5,1,6])chosen[i]=ranked(i)[0]?.p;
  if(chosen.some(p=>!p))throw new Error('No accessible seven-zone layout for '+currentMap);
  for(const [i,p] of chosen.entries()){
    const z={x:p.x,y:p.y,h:elevationAt(p.x,p.y),index:i,label:DOM.labels[i],owner:null,control:0,blue:0,red:0,contested:false,lastChange:simTime};
