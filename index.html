@@ -109,6 +109,59 @@ function pathDistance(x,y,paths){
 function paintPaths(paths,width,outer,inner){
  for(const [r,c] of [[width+2,outer],[width,inner]])for(const path of paths)for(let i=1;i<path.length;i++){const a=path[i-1],b=path[i],n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])));for(let j=0;j<=n;j++)disk(Math.round(a[0]+(b[0]-a[0])*j/n),Math.round(a[1]+(b[1]-a[1])*j/n),r,c);}
 }
+// Secondary cover is distributed in irregular pockets, independently of the
+// main landmarks. Leave roads, spawn approaches and objective centers open.
+const FIELD_COVER={
+ arena:{count:115,pad:5,roadGap:5,shapes:[
+   [12,8,'wall',WOOD],[20,6,'wall',NEUTRAL],[6,21,'wall',WOOD],
+   [15,9,'wall',YELLOW],[9,14,'wall',NEUTRAL],[8,9,'wall',WOOD],
+   [18,12,'building',NEUTRAL],[14,10,'wall',WOOD]
+ ],patches:[[150,105,70,70,.8],[208,231,85,60,.85],[325,127,85,80,.65],[421,212,82,72,.9],[460,62,65,40,.65]]},
+ forest:{count:90,pad:4,roadGap:4,shapes:[
+   [13,7,'wall',['#4d5840','#78805d','#aab087']],
+   [18,6,'wall',['#514936','#876b46','#b29a65']],
+   [6,17,'wall',['#514936','#876b46','#b29a65']],
+   [15,10,'stone',FOREST_STONE],[12,12,'stone',FOREST_STONE],
+   [22,10,'stone',FOREST_STONE]
+ ],patches:[[141,95,70,75,.85],[208,196,70,75,.9],[355,79,70,65,.8],[457,213,80,74,.95],[342,250,66,65,.65]]},
+ desert:{count:145,pad:6,roadGap:8,shapes:[
+   [18,12,'stone',SAND_STONE],[16,16,'stone',SAND_STONE],
+   [23,12,'stone',SAND_STONE],[14,10,'stone',SAND_STONE],
+   [24,7,'wall',['#a58860','#ceb184','#ead4a4']],
+   [7,22,'wall',['#a58860','#ceb184','#ead4a4']],
+   [12,12,'stone',SAND_STONE],[19,11,'wall',['#ae8b60','#d3b386','#ebce9b']]
+ ],patches:[[110,66,57,57,.8],[178,219,76,57,.95],[257,116,70,78,.65],[357,255,80,53,.8],[459,103,68,73,.9],[490,252,68,57,.8]]},
+ oasis:{count:145,pad:5,roadGap:0,shapes:[
+   [16,9,'stone',OASIS_STONE],[13,13,'stone',OASIS_STONE],
+   [20,11,'stone',OASIS_STONE],[10,10,'stone',OASIS_STONE],
+   [20,6,'wall',['#88734d','#b5a777','#d6c391']],
+   [7,18,'wall',['#88734d','#b5a777','#d6c391']],
+   [16,9,'wall',['#6c7953','#a1a56b','#c5c48e']]
+ ],patches:[[139,93,68,62,.95],[194,222,66,66,.8],[411,86,68,60,.9],[478,206,57,70,.85],[389,274,71,39,.7]]}
+};
+// Because each cover piece must have a flat, obstacle-free perimeter, it
+// never fills a bridge, ramp, or narrow gap between existing features.
+function addFieldCover(paths=[],avoid=()=>false){
+ const config=FIELD_COVER[currentMap];let placed=0;
+ for(let i=0;i<10500&&placed<config.count;i++){
+   const shape=config.shapes[Math.floor(rand()*config.shapes.length)],w=shape[0],h=shape[1],type=shape[2],palette=shape[3];
+   const x=82+(rand()*(W-164)|0),y=12+(rand()*(H-24)|0);
+   // Uneven clusters, not a regular grid. Some less cluttered areas remain.
+   if(rand()>Math.min(1,.20+patchWeight(x,y,config.patches)))continue;
+   const hw=Math.ceil(w/2),hh=Math.ceil(h/2),radius=Math.hypot(hw,hh);
+   if(nearLandmark(x,y,(dominationLayout?16:10)+Math.min(hw,hh))||
+      (paths.length&&pathDistance(x,y,paths)<config.roadGap+radius*.82)||avoid(x,y,hw,hh))continue;
+   const sx=x-hw,sy=y-hh;
+   if(!spaceFor(sx,sy,hw*2+1,hh*2+1,config.pad))continue;
+   if(type==='stone'){
+     // Use a slightly smaller irregular footprint within the tested box
+     // (the landform painter includes a margin for its textured shadow).
+     landform(x,y,Math.max(3,Math.floor(hw*.8)),Math.max(3,Math.floor(hh*.8)),palette,rand()*6,rand()*6);
+   }else if(type==='building')building(sx,sy,w,h,palette);
+   else cover(sx,sy,w,h,palette);
+   placed++;
+ }
+}
 function makeArena(){
  rect(0,0,W,H,'#83b85e');
  // Distinct yards: the western farmyard and the eastern industrial yard have
@@ -137,14 +190,27 @@ function makeArena(){
    if(pathDistance(cx,cy,roads)<Math.max(w,h)/2+4||nearLandmark(cx,cy,dominationLayout?24:17)||!spaceFor(x,y,w,h,6))continue;
    cover(x,y,w,h,c);placed++;
  }
+ addFieldCover(roads);
  fieldBorder(NEUTRAL);
 }
-function forestTree(x,y,r){disk(x+1,y+1,r,'#426d3b');disk(x,y,r,'#245c38');disk(x-1,y-1,r-1,'#367d45');if(r>2)disk(x-1,y-2,1,'#68a653');disk(x,y,r>=4?2:1,'#2b663c',2);rect(x,y,1,1,'#5d513a');}
+function forestTree(x,y,r){disk(x+1,y+1,r,'#426d3b');disk(x,y,r,'#245c38');disk(x-1,y-1,r-1,'#367d45');if(r>2)disk(x-1,y-2,1,'#68a653');disk(x,y,Math.max(2,r-1),'#2b663c',2);rect(x,y,1,1,'#5d513a');}
 function palm(x,y,r){disk(x+1,y+1,r,'#78974b');disk(x,y,1,'#927344',2);rect(x-2,y,5,1,'#277f56');rect(x,y-2,1,5,'#277f56');rect(x-1,y-1,3,3,'#429c60');rect(x,y,1,1,'#c2a05a');}
 function rock(x,y,r){disk(x+1,y+1,r,'#b28e5e');disk(x,y,r,'#8c8067',2);for(let yy=y-r;yy<=y+r;yy++)for(let xx=x-r;xx<=x+r;xx++)if(inMap(xx,yy)&&(xx-x)**2+(yy-y)**2<=r*r)coverLevel[index(xx,yy)]=1;disk(x-1,y-1,Math.max(1,r-1),'#b0a187');rect(x-1,y-1,1,1,'#d7c4a0');}
+// Meadow footprints are protected from trees and secondary cover. Their
+// irregular distribution leaves large open pockets within the wooded map.
+const FOREST_CLEARINGS=[
+ [126,225,38,27],[183,63,34,22],[282,159,47,34],
+ [367,257,41,24],[444,69,37,26],[478,213,28,22]
+];
+function inForestClearing(x,y,padx=0,pady=padx){
+ return FOREST_CLEARINGS.some(([cx,cy,rx,ry])=>((x-cx)/(rx+padx))**2+((y-cy)/(ry+pady))**2<1);
+}
 function makeForest(){
  rect(0,0,W,H,'#669b52');
  for(const [x,y,rx,ry,c] of [[124,63,85,45,'#5b8d49'],[219,116,56,47,'#477e43'],[157,250,83,43,'#79a85e'],[450,248,93,61,'#528747'],[469,62,63,44,'#76a956'],[288,159,65,46,'#9abb6d'],[365,82,52,37,'#5d944d'],[324,279,66,26,'#8ab566']])oval(x,y,rx,ry,c);
+ for(const [x,y,rx,ry] of FOREST_CLEARINGS){
+   oval(x,y,rx+5,ry+4,'#8fb36c');oval(x,y,rx,ry,'#a3bd76');
+ }
  const paths=[
  [[4,55],[82,56],[134,35],[195,53],[248,32],[306,46],[355,66],[405,82],[475,55],[595,65]],
  [[4,160],[99,151],[147,169],[202,137],[244,153],[282,159],[340,145],[400,166],[460,159],[595,161]],
@@ -161,10 +227,11 @@ function makeForest(){
  const trees=[];
  for(let i=0;i<23000&&trees.length<690;i++){
    const x=77+(rand()*(W-154)|0),y=7+(rand()*(H-14)|0),r=2+(rand()*3|0);
-   if(rand()>patchWeight(x,y,patches)||pathDistance(x,y,paths)<r+4||nearLandmark(x,y,dominationLayout?15:10)||!spaceFor(x-r,y-r,2*r+1,2*r+1,1))continue;
+   if(rand()>patchWeight(x,y,patches)||inForestClearing(x,y,r)||pathDistance(x,y,paths)<r+4||nearLandmark(x,y,dominationLayout?15:10)||!spaceFor(x-r,y-r,2*r+1,2*r+1,1))continue;
    if(trees.some(p=>{const dx=x-p.x,dy=y-p.y;return dx*dx+dy*dy<(r+p.r+1)**2;}))continue;
    trees.push({x,y,r});forestTree(x,y,r);
  }
+ addFieldCover(paths,(x,y,hw,hh)=>inForestClearing(x,y,hw,hh));
  fieldBorder(['#3b6240','#59834e','#83a96b']);
 }
 function desertBase(){
@@ -189,6 +256,7 @@ function makeDesert(){
  landform(268,51,22,12,SAND_STONE,1.5,.8);landform(273,230,31,14,SAND_STONE,2.4,1.7);
  landform(458,141,17,13,SAND_STONE,3.1,.2);
  placeRocks([[93,42,3],[114,186,2],[135,271,3],[150,112,3],[174,57,2],[185,222,3],[212,143,3],[224,280,2],[244,76,2],[255,185,3],[282,245,2],[96,126,2],[195,300,2],[268,124,3],[233,220,2],[338,70,3],[363,253,3],[373,181,4],[410,242,2],[440,43,2],[460,163,3],[489,187,3],[494,272,4],[473,101,2],[391,42,3],[418,286,4],[510,106,3]]);
+ addFieldCover([wash]);
  fieldBorder(['#9d835d','#c5a87a','#edcc95']);
 }
 function buildBridge(y,h=18){
@@ -230,7 +298,16 @@ function makeOasis(){
  raisedHill(436,177,43,30,ELEV_PALETTES.oasis,.5,1.3,1);
  raisedHill(393,73,25,19,ELEV_PALETTES.oasis,2.1,.3,1);
  // Different-sized crossings follow the winding shoreline; no reflection.
- const bridges=[buildBridge(89,19),buildRaisedCauseway(165),buildBridge(239,24)].filter(Boolean),palms=[];
+ const northBridge=buildBridge(89,19),causeway=buildRaisedCauseway(165),southBridge=buildBridge(239,24);
+ const bridges=[northBridge,causeway,southBridge].filter(Boolean),palms=[];
+ // Small stone screens along the wide raised crossing, leaving the middle
+ // passage and ramp approaches completely open.
+ if(causeway){
+   const {x,y,w,h}=causeway,palette=['#88734d','#b5a777','#d6c391'];
+   const screens=dominationLayout?[[x+23,y+8,13,6],[x+w-43,y+10,15,6],[x+43,y+h-15,14,6],[x+w-29,y+h-16,9,7]]:
+                                  [[x+25,y+4,10,4],[x+w-38,y+h-8,10,4]];
+   for(const [sx,sy,sw,sh] of screens)if(spaceFor(sx,sy,sw,sh,3))cover(sx,sy,sw,sh,palette);
+ }
  const patches=[[150,72,64,45,.95],[210,207,55,70,.9],[280,52,49,32,.65],[412,109,65,53,.85],[383,248,55,50,.85],[464,252,61,38,.55]];
  for(let i=0;i<14000&&palms.length<174;i++){
    const x=86+(rand()*(W-172)|0),y=13+(rand()*(H-26)|0);
@@ -241,6 +318,7 @@ function makeOasis(){
    palms.push({x,y});palm(x,y,3);
  }
  placeRocks([[92,42,2],[105,200,3],[132,145,3],[172,174,2],[190,42,2],[213,275,3],[263,49,2],[275,284,3],[386,57,2],[444,214,3],[463,128,3],[492,262,3],[397,273,2],[410,39,2]]);
+ addFieldCover([], (x,y,hw,hh)=>bridges.some(p=>x+hw>=p.x-23&&x-hw<=p.x+p.w+23&&y+hh>=p.y-8&&y-hh<=p.y+p.h+8));
  fieldBorder(['#9b805c','#c5a87a','#edcc95']);
 }
 const MAP_BUILDERS={arena:makeArena,forest:makeForest,desert:makeDesert,oasis:makeOasis};
