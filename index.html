@@ -851,7 +851,7 @@ function selectBotSkill(next){
  if(!Object.hasOwn(BOT_SKILLS,next)||next===botSkill)return;
  botSkill=next;document.getElementById('botSkill').value=next;
  for(const b of bots){
-   b.profile=botProfile(b.profileName);b.trackedTarget=null;b.observation=null;b.observeAt=0;b.targetLockUntil=0;b.reconAim=null;
+   b.profile=botProfile(b.profileName);b.trackedTarget=null;b.observation=null;b.observeAt=0;b.targetLockUntil=0;b.reconAim=null;b.reconFocus=null;
    b.thinkAt=simTime;b.microAt=simTime;
    if(b.botClass==='infantry')b.nextFire=Math.max(b.lastFired+INFANTRY.shotInterval,Math.min(b.nextFire,simTime+Math.max(INFANTRY.shotInterval,.26*botSkillSettings().fire)));
  }
@@ -895,7 +895,7 @@ function chooseSquadSandboxPosition(b,rotate){
 }
 function assignPosition(b,rotate=false,nextLane=b.lane){if(b.digSite)leaveTrench(b);const old=b.anchor,previousLane=b.lane,changedRoute=nextLane!==previousLane;b.lane=nextLane;const p=choosePosition(b,rotate,changedRoute);if(rotate&&old&&Math.hypot(p.x-old.x,p.y-old.y)<7){b.lane=previousLane;return false;}b.anchor=p;b.state='moving';b.orderKind=rotate?'rotation':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=0;b.rotations=(b.rotations||0)+(rotate?1:0);if(gameMode==='domination'){b.domStance=domStanceFor(b,domZoneFor(b));b.orderKind=b.domStance;b.domOrderAt=simTime;resetDomAdvance(b);}return true}
 function botSpawn(b){const blue=b.team===BLUE_TEAM,slot=b.slot;const wave=Math.floor(slot/10),squad=squadOf(b),rank=squad?Math.floor(squad.index/3):0,local=slot%SQUAD_SIZE,homeLane=squad?(blue?squad.index%3:2-squad.index%3):0;
- const sx=squad?mapX(46)+(rank%2)*13+Math.floor(rank/2)*7+(local%2)*6:mapX(46+(slot%2)*10)+wave*7,x=blue?sx:W-1-sx,y=squad?Math.round(H*(.17+.33*homeLane)+(rank-(Math.ceil(teamSize/SQUAD_SIZE/3)-1)/2)*15+(local-2)*6):Math.round(H*(.10+.80*(slot%10)/9))+(wave%2?3:0);resetEntity(b,b.homeSpawn?.x??x,b.homeSpawn?.y??y,blue?2:6);b.homeSpawn??={x:b.x,y:b.y};b.botClass=b.assignedClass??BOT_CLASS_FOR_SLOT[slot%SQUAD_SIZE];b.botRecon={ammo:RECON.magazine,nextShot:simTime,reloadUntil:0};b.reconAim=null;b.reconSteadyAt=simTime+.35;b.assistingBot=null;b.mortarTask={phase:'idle',helper:null,goal:null,target:null,started:0,cooldownUntil:b.mortarTask?.cooldownUntil??0,reviewAt:simTime+2+botRandom()*2};b.lane=squad?squad.lane:b.lane??(gameMode==='domination'?domInitialLane(b.team,Math.floor(slot/SQUAD_SIZE)):LANE_FOR_SLOT[slot%10]);b.squadWaitUntil=0;b.squadWaitReady=0;b.infantryAdvanceAt=simTime+1.5;b.advanceShotAt=0;b.covering=false;b.coverSince=0;b.coverLastMoved=-Infinity;b.incomingFire=null;b.dodgeGoal=null;b.dodgeUntil=0;b.dodgeReadyAt=0;b.dodgeCount=0;b.jointGoal=null;b.progressGoal=null;b.progressSince=simTime;b.progressX=b.x;b.progressY=b.y;b.progressStalls=0;b.navFailures=0;b.navWaypoint=null;b.navWait=0;b.navLastCall=simTime;b.spreadReadyAt=simTime+2+(slot%5)*.23;b.forceProgressUntil=0;b.objectiveRepairAt=0;b.profileName=b.profileName||PROFILE_NAMES[slot%PROFILE_NAMES.length];b.profile=botProfile(b.profileName);b.pressure=0;b.regroupGoal=null;b.evadeGoal=null;b.evadeShell=null;b.regroupReadyAt=simTime+3;b.recoverUntil=0;b.regroups=b.regroups||0;b.trackedTarget=null;b.observation=null;b.reactionUntil=0;b.targetLockUntil=0;b.observeAt=0;b.state='moving';b.orderKind=b.anchor?'return':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=simTime+botRandom()*.25;b.nextFire=simTime+.3+botRandom()*.3;b.lastFired=simTime;b.moveDirection=null;b.gaitDistance=botRandom()*3.6;b.gaitDirection=b.d;b.blockedFor=0;if(gameMode==='domination')resetDomAdvance(b);if(!b.anchor&&teamPlans[b.team])assignPosition(b);if(squad?.retreating)setRetreatOrder(b);}
+ const sx=squad?mapX(46)+(rank%2)*13+Math.floor(rank/2)*7+(local%2)*6:mapX(46+(slot%2)*10)+wave*7,x=blue?sx:W-1-sx,y=squad?Math.round(H*(.17+.33*homeLane)+(rank-(Math.ceil(teamSize/SQUAD_SIZE/3)-1)/2)*15+(local-2)*6):Math.round(H*(.10+.80*(slot%10)/9))+(wave%2?3:0);resetEntity(b,b.homeSpawn?.x??x,b.homeSpawn?.y??y,blue?2:6);b.homeSpawn??={x:b.x,y:b.y};b.botClass=b.assignedClass??BOT_CLASS_FOR_SLOT[slot%SQUAD_SIZE];b.botRecon={ammo:RECON.magazine,nextShot:simTime,reloadUntil:0};b.reconAim=null;b.reconSteadyAt=simTime+.35;b.reconFocus=null;b.assistingBot=null;b.mortarTask={phase:'idle',helper:null,goal:null,target:null,started:0,cooldownUntil:b.mortarTask?.cooldownUntil??0,reviewAt:simTime+2+botRandom()*2};b.lane=squad?squad.lane:b.lane??(gameMode==='domination'?domInitialLane(b.team,Math.floor(slot/SQUAD_SIZE)):LANE_FOR_SLOT[slot%10]);b.squadWaitUntil=0;b.squadWaitReady=0;b.infantryAdvanceAt=simTime+1.5;b.advanceShotAt=0;b.covering=false;b.coverSince=0;b.coverLastMoved=-Infinity;b.incomingFire=null;b.dodgeGoal=null;b.dodgeUntil=0;b.dodgeReadyAt=0;b.dodgeCount=0;b.jointGoal=null;b.progressGoal=null;b.progressSince=simTime;b.progressX=b.x;b.progressY=b.y;b.progressStalls=0;b.navFailures=0;b.navWaypoint=null;b.navWait=0;b.navLastCall=simTime;b.spreadReadyAt=simTime+2+(slot%5)*.23;b.forceProgressUntil=0;b.objectiveRepairAt=0;b.profileName=b.profileName||PROFILE_NAMES[slot%PROFILE_NAMES.length];b.profile=botProfile(b.profileName);b.pressure=0;b.regroupGoal=null;b.evadeGoal=null;b.evadeShell=null;b.regroupReadyAt=simTime+3;b.recoverUntil=0;b.regroups=b.regroups||0;b.trackedTarget=null;b.observation=null;b.reactionUntil=0;b.targetLockUntil=0;b.observeAt=0;b.state='moving';b.orderKind=b.anchor?'return':'deploy';b.holdSince=0;b.holdUntil=Infinity;b.localGoal=null;b.microAt=0;b.path=[];b.pathTarget=null;b.pathAt=0;b.thinkAt=simTime+botRandom()*.25;b.nextFire=simTime+.3+botRandom()*.3;b.lastFired=simTime;b.moveDirection=null;b.gaitDistance=botRandom()*3.6;b.gaitDirection=b.d;b.blockedFor=0;if(gameMode==='domination')resetDomAdvance(b);if(!b.anchor&&teamPlans[b.team])assignPosition(b);if(squad?.retreating)setRetreatOrder(b);}
 function spawnBots(){populationSeed=494935;bots=[];setupTeamPlans();const playerSlot=teamSize-SQUAD_SIZE+BOT_CLASS_FOR_SLOT.indexOf(role);for(let slot=0;slot<teamSize;slot++)for(const team of [BLUE_TEAM,RED_TEAM]){if(!spectating&&team===BLUE_TEAM&&slot===playerSlot)continue;const b={id:slot+(team===RED_TEAM?teamSize:0),slot,team,assignedClass:BOT_CLASS_FOR_SLOT[slot%SQUAD_SIZE],anchor:null,rotations:0};if(squadsEnabled()){b.squad=squadPlans.find(s=>s.team===team&&s.index===Math.floor(slot/SQUAD_SIZE));b.squad.members.push(b);}botSpawn(b);bots.push(b)}}
 // The player fills one class slot in the last blue squad. Swap an AI class
 // when their class selector changes, keeping that allocation across respawns.
@@ -962,11 +962,11 @@ function approachDirection(b,p){
  }
  return best;
 }
-function moveToPosition(b,p){
+function moveToPosition(b,p,arrival=ARRIVAL){
  if(!p)return false;
  const changed=!sameGoal(b.progressGoal,p);
  if(changed){b.progressGoal=p;b.progressSince=simTime;b.progressStalls=0;b.navFailures=0;b.navWaypoint=null;b.navWait=0;b.navLastCall=simTime;b.pathTarget=null;b.pathAt=0;}
- if(domDistance(b,p)<=ARRIVAL){b.moveDirection=null;b.navFailures=0;b.navWait=0;return true;}
+ if(domDistance(b,p)<=arrival){b.moveDirection=null;b.navFailures=0;b.navWait=0;return true;}
  if(!sameGoal(b.pathTarget,p)||simTime>=b.pathAt){
    b.pathDirect=segmentWalkable(b,p);b.path=b.pathDirect?[]:findBotMovementPath(b,p);b.pathTarget=p;
    b.pathAt=simTime+(b.pathDirect||b.path.length?3.2:1.0)+(b.slot%5)*.12;
@@ -1044,11 +1044,36 @@ function botShotSolution(b,target){
 function updateBotRecon(b){
  const w=b.botRecon;if(w.reloadUntil>0&&simTime>=w.reloadUntil-1e-8){w.ammo=RECON.magazine;w.reloadUntil=0;}
 }
-function fireBotRecon(b,q){
- const w=b.botRecon;
- if(b.botClass!=='recon'||!alive(b)||(!b.covering&&!['holding','squad-rally'].includes(b.state))||simTime<b.reconSteadyAt||simTime<w.nextShot||w.reloadUntil>0||w.ammo<=0)return false;
- queueReconProjectile(b,q);w.nextShot=simTime+RECON.shotInterval;w.ammo--;if(w.ammo===0)w.reloadUntil=simTime+RECON.reloadTime;b.lastFired=simTime;return true;
+// Scope handling models a player's aiming inputs: acquire, settle, track.
+function trackBotRecon(b,t,q){
+ if(!t||!q||!['holding','squad-rally'].includes(b.state)&&!b.covering){
+   if(b.reconFocus&&simTime-b.reconFocus.seenAt>.35)b.reconFocus=null;
+   return;
+ }
+ const angle=Math.atan2(q.v,q.u),f=b.reconFocus;
+ const errorScale=botSkillSettings().error;
+ if(!f||f.target!==t||simTime-f.seenAt>.40||Math.abs(Math.atan2(Math.sin(angle-f.angle),Math.cos(angle-f.angle)))>.30){
+   b.reconFocus={target:t,angle,seenAt:simTime,readyAt:simTime+(1.05+b.profile.reaction*.9)*botSkillSettings().reaction};
+ }else{
+   const dt=Math.max(0,simTime-f.seenAt),delta=Math.atan2(Math.sin(angle-f.angle),Math.cos(angle-f.angle));
+   f.angle+=delta*Math.min(1,dt*5/Math.max(.65,errorScale));f.seenAt=simTime;
+ }
 }
+function fireBotRecon(b,q){
+ const w=b.botRecon,f=b.reconFocus;
+ if(b.botClass!=='recon'||!alive(b)||(!b.covering&&!['holding','squad-rally'].includes(b.state))||simTime<b.reconSteadyAt||!f||f.target!==b.trackedTarget||simTime<f.readyAt||simTime-f.seenAt>.22||simTime<w.nextShot||w.reloadUntil>0||w.ammo<=0)return false;
+ const current=Math.atan2(q.v,q.u),lag=Math.atan2(Math.sin(f.angle-current),Math.cos(f.angle-current));
+ if(Math.abs(lag)>.07)return false;
+ // Simulated cursor uncertainty plus the very same movement spread used by
+ // the player's aimed shot. No spread or projectile constants are altered.
+ const speed=Math.hypot(b.vx||0,b.vy||0),movement=RECON.aimMoveSpread*Math.min(1,speed/RECON.aimSpeed);
+ const cursor=(1-b.profile.accuracy)*.085;
+ const angle=f.angle+(botRandom()*2-1)*(cursor+movement);
+ const fired={...q,u:Math.cos(angle),v:Math.sin(angle)};
+ if(!rayClear(b.x,b.y,q.x,q.y,eyeAt(b.x,b.y),q.z))return false;
+ queueReconProjectile(b,fired);w.nextShot=simTime+RECON.shotInterval;w.ammo--;if(w.ammo===0)w.reloadUntil=simTime+RECON.reloadTime;b.lastFired=simTime;return true;
+}
+
 function availableShot(b){
  const group=squadOf(b),moving=group?.neighborPlan?.support===group?group.neighborPlan.maneuver.members:group?.coverPlan?.movers??[];
  const candidates=enemyCandidates(b).filter(targetable).map(t=>{
@@ -1065,14 +1090,59 @@ function availableShot(b){
  return best;
 }
 // Perception is sampled and imperfect; a bot doesn't instantly know or perfectly lead a moving target.
-function observeEnemy(b){const old=b.trackedTarget;let t=old;if(!t||!alive(t)||simTime>=b.targetLockUntil){const candidate=availableShot(b);t=candidate?candidate.target:chooseTarget(b);b.targetLockUntil=simTime+(b.botClass==='infantry'?.48+botRandom()*.36:.75+botRandom()*.65)*botSkillSettings().aimCheck;}
+function observeEnemy(b){const old=b.trackedTarget;let t=old;if(!t||!alive(t)||simTime>=b.targetLockUntil){const candidate=availableShot(b);t=candidate?candidate.target:chooseTarget(b);b.targetLockUntil=simTime+(b.botClass==='infantry'?.68+botRandom()*.45:b.botClass==='recon'?2.3+botRandom()*.9:.75+botRandom()*.65)*botSkillSettings().aimCheck;}
  if(t!==old){b.trackedTarget=t;b.observation=null;b.observeAt=0;b.reactionUntil=simTime+b.profile.reaction*(.8+botRandom()*.55)+(b.botClass==='recon'?.3*botSkillSettings().reaction:0);}
  if(t&&(!b.observation||simTime>=b.observeAt)){const error=(1-b.profile.accuracy)*(b.botClass==='recon'?23:8);b.observation={x:t.x+(botRandom()*2-1)*error,y:t.y+(botRandom()*2-1)*error,vx:t.vx||0,vy:t.vy||0,time:simTime};b.observeAt=simTime+b.profile.reaction*(.6+botRandom()*.45);}
  return t;
 }
 function perceivedPoint(b){const o=b.observation;if(!o)return null;const travel=clamp(Math.hypot(o.x-b.x,o.y-b.y)/botShotSpeed(b),0,.45),age=Math.min(.25,Math.max(0,simTime-o.time)),lead=(travel+age*.45)*b.profile.lead;return {x:clamp(o.x+o.vx*lead,1,W-2),y:clamp(o.y+o.vy*lead,1,H-2)}}
-function perceivedShot(b,t){if(!t||!targetable(t)||simTime<b.reactionUntil||!b.observation)return null;const p=perceivedPoint(b);return botShotSolution(b,p)||botShotSolution(b,b.observation);}
-function localAimPoint(b,t){if(!t||!targetable(t)||!b.observation||simTime<b.reactionUntil)return null;let best=null,score=Infinity;const predicted=perceivedPoint(b);for(const [dx,dy] of dirs){const l=Math.hypot(dx,dy);for(const step of [2.5,4,6.5]){const p={x:b.x+dx/l*step,y:b.y+dy/l*step};if(Math.hypot(p.x-b.anchor.x,p.y-b.anchor.y)>HOLD_RADIUS||!segmentWalkable(b,p)||(gameMode==='domination'&&!squadOf(b)?.generalOrder&&b.botClass==='infantry'&&!domInZone(p,domZoneFor(b),-1)))continue;const solution=botShotSolution({...p,botClass:b.botClass},predicted)||botShotSolution({...p,botClass:b.botClass},b.observation);if(!solution)continue;const value=step+solution.error+crowdPenalty(b,p);if(value<score){score=value;best=p;}}}return best}
+function perceivedShot(b,t){
+ let shot=null;
+ if(t&&targetable(t)&&simTime>=b.reactionUntil&&b.observation){
+   const p=perceivedPoint(b);shot=botShotSolution(b,p)||botShotSolution(b,b.observation);
+ }
+ if(b.botClass==='recon')trackBotRecon(b,t,shot);
+ return shot;
+}
+// Project candidate body positions onto the eight legal muzzle rays. This is
+// a movement planner only; actual projectile direction and hit radius are unchanged.
+function infantryLanePoints(b,target,reach){
+ const points=[],seen=new Set();
+ for(let d=0;d<8;d++){
+   const q=shotGeometry({x:0,y:0},d),x=target.x-q.x,y=target.y-q.y;
+   const along=(x-b.x)*q.u+(y-b.y)*q.v;
+   for(const shift of [0,-2.5,2.5,-5,5,-9,9,-14,14]){
+     const l=along+shift;if(l<5)continue;
+     const p={x:Math.round((x-q.u*l)*2)/2,y:Math.round((y-q.v*l)*2)/2};
+     const dist=domDistance(b,p),key=p.x+':'+p.y;
+     if(dist<.7||dist>reach||seen.has(key)||!valid(p.x,p.y))continue;
+     seen.add(key);points.push(p);
+   }
+ }
+ return points;
+}
+function localAimPoint(b,t){
+ if(!t||!targetable(t)||!b.observation||simTime<b.reactionUntil||!b.anchor)return null;
+ const target=perceivedPoint(b),inf=b.botClass==='infantry',s=squadOf(b);
+ if(!target)return null;
+ const points=inf?infantryLanePoints(b,target,13):[];
+ if(!inf){for(const [dx,dy] of dirs){const l=Math.hypot(dx,dy);for(const step of [2.5,4,6.5])points.push({x:b.x+dx/l*step,y:b.y+dy/l*step});}}
+ const opts=[];
+ for(const p of points){
+   if(domDistance(p,b.anchor)>HOLD_RADIUS||!valid(p.x,p.y))continue;
+   if(gameMode==='domination'&&!s?.generalOrder&&inf&&!domInZone(p,domZoneFor(b),-1))continue;
+   const error=inf?aimError(p,target):0;if(error>HIT_RADIUS*.8)continue;
+   opts.push({p,score:domDistance(b,p)*.62+error*1.1+crowdPenalty(b,p)*1.5+domDistance(p,b.anchor)*.15});
+ }
+ opts.sort((a,b)=>a.score-b.score);
+ for(const {p} of opts.slice(0,12)){
+   if(!segmentWalkable(b,p))continue;
+   if(botShotSolution({...p,botClass:b.botClass},target))return p;
+ }
+ return null;
+}
+function moveToAimPosition(b,p){return moveToPosition(b,p,b.botClass==='infantry'?.65:ARRIVAL);}
+
 // Infantry close the gap in short, coordinated steps instead of waiting
 // indefinitely for a target to align with an eight-direction firing lane.
 function tryInfantryAdvance(b,t,shot){
@@ -1082,21 +1152,24 @@ function tryInfantryAdvance(b,t,shot){
  if(s&&(s.retreating||s.scatterShell||s.neighborPlan||s.coverPlan||s.members.some(m=>m!==b&&alive(m)&&m.botClass==='infantry'&&m.state==='moving'&&m.orderKind==='contact advance')))return false;
  b.infantryAdvanceAt=simTime+2.3+botRandom()*1.4;
  const target=perceivedPoint(b);if(!target||!targetable(t)||simTime<b.reactionUntil)return false;
- const distance=domDistance(b,target);if(distance<16||distance>108||(shot&&distance<=37))return false;
+ const distance=domDistance(b,target);if(distance<12||distance>108||(shot&&distance<=37))return false;
  const z=gameMode==='domination'?domZoneFor(b):null,side=b.team===BLUE_TEAM?1:-1,route=z?null:routeFor(b);
  // A captured point may have one infantry probe beyond it, but retain a live
  // infantry garrison. Contested/uncaptured points take precedence over contact.
  const garrison=z&&z.owner===b.team&&!z.contested&&(s?.members??bots).some(m=>m!==b&&m.team===b.team&&m.botClass==='infantry'&&alive(m)&&m.state==='holding'&&domInZone(m,z)&&domInZone(m.anchor??m,z));
  const permitted=p=>z?(garrison?domInZone(p,z,18):domInZone(p,z,-2)):((p.x-W/2)*side<=25&&Math.abs(p.y-route.y-(s?squadBand(s):0))<=53);
- const a=Math.atan2(target.y-b.y,target.x-b.x),options=[];
+ const a=Math.atan2(target.y-b.y,target.x-b.x),options=[],candidates=infantryLanePoints(b,target,22);
  for(const offset of [0,-Math.PI/6,Math.PI/6,-Math.PI/3,Math.PI/3,-Math.PI/2,Math.PI/2])for(const step of [8,14,21]){
-   const p={x:Math.round(b.x+Math.cos(a+offset)*step),y:Math.round(b.y+Math.sin(a+offset)*step)};
+   candidates.push({x:Math.round(b.x+Math.cos(a+offset)*step),y:Math.round(b.y+Math.sin(a+offset)*step)});
+ }
+ for(const p of candidates){
    if(!valid(p.x,p.y)||!permitted(p))continue;
-   const d=domDistance(p,target),gain=distance-d;
-   if(d<12||gain<4)continue;
+   const d=domDistance(p,target),gain=distance-d,step=domDistance(b,p);
+   if(d<12||step<3||gain<-2)continue;
    const line=botShotSolution({...p,botClass:'infantry'},target);
+   if(gain<4&&(!line||shot))continue;
    const spacing=crowdPenalty(b,p)+(s?.members??[]).reduce((n,m)=>n+(m!==b&&alive(m)&&m.anchor?Math.max(0,8-domDistance(m.anchor,p))*.9:0),0);
-   options.push({p,score:gain*1.1+(line?12:0)+(rayClear(p.x,p.y,target.x,target.y)?4:0)-Math.max(0,21-d)*.5-spacing-step*.18});
+   options.push({p,score:gain*1.1+(line?18:0)+(rayClear(p.x,p.y,target.x,target.y)?4:0)-Math.max(0,21-d)*.5-spacing-step*.18});
  }
  options.sort((a,b)=>b.score-a.score);
  let goal=null;
@@ -1321,7 +1394,7 @@ function coverFire(b){
  if(b.botClass==='infantry'&&!shot&&squad&&!squad.retreating&&!squad.scatterShell){
    if(b.state==='holding'){
      if(!b.localGoal&&simTime>=b.microAt){b.microAt=simTime+.85; b.localGoal=localAimPoint(b,t);}
-     if(b.localGoal&&moveToPosition(b,b.localGoal))b.localGoal=null;
+     if(b.localGoal&&moveToAimPosition(b,b.localGoal))b.localGoal=null;
    }else if(b.state==='moving'&&b.anchor&&domDistance(b,b.anchor)>8&&squad.members.some(m=>m!==b&&m.covering&&alive(m)&&m.botClass==='recon'&&m.reconAim)&&!squad.members.some(m=>m!==b&&m.botClass==='infantry'&&m.covering&&m.moveDirection!==null)){
      // Let one rifleman catch up to its intended line while recon supplies cover.
      moveToPosition(b,b.anchor);
@@ -1364,8 +1437,8 @@ function decideBot(b){b.thinkAt=simTime+(.10+botRandom()*.09)*botSkillSettings()
  if(b.botClass==='mortar'){if(simTime>=b.mortarTask.reviewAt&&simTime>=b.mortarTask.cooldownUntil)startBotMortar(b);return;}
  if(tryInfantryAdvance(b,t,shot))return;
  if(shot){b.localGoal=null;return}
- if(b.localGoal){if(moveToPosition(b,b.localGoal)){b.localGoal=null;b.microAt=simTime+.75;}return}
- if(simTime>=b.microAt){b.microAt=simTime+(.85+botRandom()*.6)*botSkillSettings().aimCheck;const p=localAimPoint(b,t);if(p){b.localGoal=p;moveToPosition(b,p);}}
+ if(b.localGoal){if(moveToAimPosition(b,b.localGoal)){b.localGoal=null;b.microAt=simTime+.45;}return}
+ if(simTime>=b.microAt){b.microAt=simTime+(.85+botRandom()*.6)*botSkillSettings().aimCheck;const p=localAimPoint(b,t);if(p){b.localGoal=p;moveToAimPosition(b,p);}}
 }
 // Shared construction jobs. Completed trenches are permanent for the match,
 // passable from either side, and protect only the character standing inside.
@@ -1860,7 +1933,7 @@ function drawGeneralOrders(){
 }
 
 function updateBots(dt){coordinateTeams();spreadCrowdedSquads();updateNeighborCoordination();updateSquadCover();for(const b of bots){if(!alive(b)){if(simTime>=b.downUntil)botSpawn(b);else continue;}if(b.botClass==='infantry')updateInfantryMagazine(b);if(b.botClass==='recon')updateBotRecon(b);if(b.botClass==='mortar'){updatePistolMagazine(b);advanceBotMortar(b);}b.pressure=Math.max(0,b.pressure-dt*.12);if(simTime>=b.thinkAt)decideBot(b);const ox=b.x,oy=b.y;if(b.moveDirection!==null){const [dx,dy]=dirs[b.moveDirection],l=Math.hypot(dx,dy),speed=(b.botClass==='recon'&&b.state==='holding'?RECON.aimSpeed:MOVE_SPEED)*elevationSpeed(b),nx=ox+dx/l*speed*dt,ny=oy+dy/l*speed*dt;if(segmentWalkable(b,{x:nx,y:ny})){b.x=nx;b.y=ny;}else{if(segmentWalkable(b,{x:nx,y:oy}))b.x=nx;if(segmentWalkable(b,{x:b.x,y:ny}))b.y=ny;}}
-  const traveled=Math.hypot(b.x-ox,b.y-oy);b.vx=dt?(b.x-ox)/dt:0;b.vy=dt?(b.y-oy)/dt:0;b.gaitMoving=traveled>1e-6;if(b.gaitMoving){if(b.botClass==='recon')b.reconSteadyAt=simTime+.35;b.gaitDistance+=traveled;b.gaitDirection=angleDir(b.x-ox,b.y-oy);b.blockedFor=0;}else if(b.moveDirection!==null){b.blockedFor+=dt;if(b.blockedFor>.16){b.pathAt=0;b.thinkAt=0;b.blockedFor=0;}}}}
+  const traveled=Math.hypot(b.x-ox,b.y-oy);b.vx=dt?(b.x-ox)/dt:0;b.vy=dt?(b.y-oy)/dt:0;b.gaitMoving=traveled>1e-6;if(b.gaitMoving){if(b.botClass==='recon'){b.reconSteadyAt=simTime+.35;b.reconFocus=null;}b.gaitDistance+=traveled;b.gaitDirection=angleDir(b.x-ox,b.y-oy);b.blockedFor=0;}else if(b.moveDirection!==null){b.blockedFor+=dt;if(b.blockedFor>.16){b.pathAt=0;b.thinkAt=0;b.blockedFor=0;}}}}
 function setPopulation(on){if(spectating||gameMode==='domination'&&!on)return;populationEnabled=on;bots=[];reset();updatePopulationUI();say(on?teamSize+' vs. '+teamSize+' · coordinated positions.':'Solo practice targets restored.');}
 resetTargets();if(populationEnabled)spawnBots();const toast=document.getElementById('toast');function say(t,ms=2500){toast.textContent=t;toast.style.opacity='1';clearTimeout(toastTimer);toastTimer=setTimeout(()=>toast.style.opacity='0',ms)}updatePopulationUI();say('10 vs. 10 · bots hold and rotate team positions.',6000);
 function setMode(m){mode=m;document.getElementById('traditional').classList.toggle('active',m==='traditional');document.getElementById('independent').classList.toggle('active',m==='independent');document.getElementById('traditional').setAttribute('aria-pressed',m==='traditional');document.getElementById('independent').setAttribute('aria-pressed',m==='independent');document.getElementById('aimHelp').innerHTML=m==='traditional'?'<b>Aim:</b> movement direction':'<b>Aim:</b> mouse direction';say(m==='traditional'?'Directional: movement determines facing.':'Twin-stick: movement and facing are independent.');canvas.focus({preventScroll:true});}
@@ -1926,20 +1999,32 @@ function confirmMortar(){
 }
 // Each AI crew plays the same telegraphed mortar minigame as the player.
 function chooseBotMortarTarget(op){
- const allies=battleActors().filter(t=>t.team===op.team&&alive(t));
- const enemies=enemyCandidates(op).filter(targetable);
+ const actors=battleActors().filter(alive),allies=actors.filter(t=>t.team===op.team),enemies=actors.filter(t=>t.team!==op.team&&targetable(t));
+ const reservations=mortarShells.filter(s=>s.team===op.team).concat(allies.filter(a=>a!==op&&a.mortarTask?.phase==='firing').map(a=>a.mortarTask.target).filter(Boolean));
+ // Estimate occupancy at impact from observable character motion; stationary
+ // groups are more reliable than someone already crossing the field.
+ const forecast=t=>{
+   const vx=t.vx||0,vy=t.vy||0,speed=Math.hypot(vx,vy),horizon=Math.min(1.6,18/Math.max(1,speed));
+   const next={x:clamp(t.x+vx*horizon,0,W-1),y:clamp(t.y+vy*horizon,0,H-1)};
+   return {x:next.x,y:next.y,weight:speed<1.5?1.5: .72,actor:t};
+ };
+ const predicted=enemies.map(forecast),friendly=allies.map(forecast),z=gameMode==='domination'?domZoneFor(op):null;
  let best=null,bestScore=-Infinity;
- for(const t of enemies){
-   const p={x:clamp(Math.round(t.x),0,W-1),y:clamp(Math.round(t.y),0,H-1)};
-   // Do not knowingly place a warning circle over teammates or double-place a friendly marker.
-   if(allies.some(a=>Math.hypot(a.x-p.x,a.y-p.y)<=MORTAR.radius+MORTAR.sigma+2+MORTAR.dispersion*.35))continue;
-   if(mortarShells.some(s=>s.team===op.team&&Math.hypot(s.x-p.x,s.y-p.y)<=MORTAR.radius*2))continue;
-   const count=enemies.filter(e=>Math.hypot(e.x-p.x,e.y-p.y)<=MORTAR.radius+MORTAR.sigma).length;
-   const z=gameMode==='domination'?domZoneFor(op):null;
-   const score=count-Math.hypot(t.x-op.x,t.y-op.y)/300+(z&&domInZone(p,z,12)?1.4:0);
+ const candidates=predicted.flatMap(e=>[{x:Math.round(e.x),y:Math.round(e.y)},{x:Math.round(e.actor.x),y:Math.round(e.actor.y)}]);
+ for(const p of candidates){
+   if(reservations.some(q=>domDistance(p,q)<MORTAR.radius*2))continue;
+   if(allies.some(a=>domDistance(a,p)<=MORTAR.radius+MORTAR.sigma+2+MORTAR.dispersion*.35)||
+      friendly.some(a=>domDistance(a,p)<MORTAR.radius+MORTAR.dispersion*.65))continue;
+   let score=0;
+   for(const e of predicted){
+     const d=domDistance(e,p);
+     if(d<MORTAR.falloff+MORTAR.dispersion*.5)score+=e.weight*Math.max(0,1-d/(MORTAR.falloff+MORTAR.dispersion*.5));
+   }
+   if(z&&domInZone(p,z,10))score+=.35;
+   score-=domDistance(op,p)/500;
    if(score>bestScore){bestScore=score;best=p;}
  }
- return best;
+ return bestScore>0?best:null;
 }
 function startBotMortar(op){
  const task=op.mortarTask;task.reviewAt=simTime+2.5;
@@ -2013,10 +2098,19 @@ function updateMortar(){
  if(!populationEnabled)for(const t of targets)if(t.downUntil!==0&&simTime>=t.downUntil){removeFallenBody(t);t.downUntil=0;t.hp=HEALTH.max;t.expression=freshExpression();}
 }
 function activeShell(shell){return !!shell&&!shell.done&&simTime<shell.impactAt;}
+function mortarExposed(b,shell){
+ const radius=MORTAR.falloff+MORTAR.dispersion*.5;
+ return domDistance(b,shell)<=radius||domDistance({x:b.x+(b.vx||0)*.6,y:b.y+(b.vy||0)*.6},shell)<=radius;
+}
 function detectsMortar(b,shell){
- if(!activeShell(shell)||simTime-shell.launched<.18+b.profile.reaction*.65)return false;
- const dist=domDistance(b,shell),future={x:b.x+(b.vx||0)*.65,y:b.y+(b.vy||0)*.65};
- return dist<=MORTAR.falloff+3+MORTAR.dispersion*.5||domDistance(future,shell)<=MORTAR.falloff+2+MORTAR.dispersion*.5;
+ if(!activeShell(shell)||!mortarExposed(b,shell))return false;
+ // Stable variation per warning/character; no constant re-rolls and no access
+ // to the shell's hidden actual impact coordinates.
+ const hash=Math.imul((b.slot+1)^(b.team===BLUE_TEAM?123:789),2654435761)^Math.imul(Math.round(shell.launched*100),1597334677);
+ const attention=(hash>>>0)/4294967296;
+ const delay=.58+(b.profile.reaction*1.1+attention*.83+Math.min(2,b.pressure)*.12)*botSkillSettings().reaction;
+ const s=squadOf(b),alerted=s?.scatterShell===shell&&simTime>=(s.scatterAt??simTime)+.36;
+ return simTime-shell.launched>=delay||alerted;
 }
 function chooseScatterGoal(b,shell,reserved){
  const origin={x:b.x,y:b.y},remaining=Math.max(0,shell.impactAt-simTime),
@@ -2046,7 +2140,8 @@ function chooseScatterGoal(b,shell,reserved){
 }
 function startSquadScatter(s,shell){
  endNeighborPlan(s.neighborPlan);clearSquadCover(s);s.scatterShell=shell;s.scatterCount++;s.pending=null;s.rallySince=null;s.reviewAt=Math.max(s.reviewAt,shell.impactAt+1.5);
- const members=s.members.filter(alive).sort((a,b)=>domDistance(a,shell)-domDistance(b,shell)),reserved=[];
+ s.scatterAt=simTime;
+ const members=s.members.filter(b=>alive(b)&&detectsMortar(b,shell)).sort((a,b)=>domDistance(a,shell)-domDistance(b,shell)),reserved=[];
  for(const b of members)interruptSquadCrew(b);
  for(const b of members){
    const goal=chooseScatterGoal(b,shell,reserved);reserved.push(goal);b.dodgeGoal=null;b.incomingFire=null;b.evadeShell=shell;b.evadeGoal=goal;
@@ -2060,12 +2155,17 @@ function updateSquadScatter(){
    if(threat&&(!s.scatterShell||threat.impactAt<s.scatterShell.impactAt))startSquadScatter(s,threat);
  }
 }
-function mortarWarningFor(b){const squad=squadOf(b);return activeShell(squad?.scatterShell)?squad.scatterShell:mortarShells.find(s=>detectsMortar(b,s));}
+function mortarWarningFor(b){
+ if(activeShell(b.evadeShell))return b.evadeShell;
+ const squad=squadOf(b);
+ if(activeShell(squad?.scatterShell)&&detectsMortar(b,squad.scatterShell))return squad.scatterShell;
+ return mortarShells.find(s=>detectsMortar(b,s));
+}
 function evadeMortar(b){
  const danger=mortarWarningFor(b);
  // Catch an individually exposed unit, including one which has just respawned.
  if(danger&&b.evadeShell!==danger){
-   b.evadeShell=danger;b.evadeGoal=chooseScatterGoal(b,danger,[]);b.state='evading';b.orderKind='scatter';b.path=[];b.pathTarget=null;b.pathAt=0;
+   b.evadeShell=danger;b.evadeGoal=chooseScatterGoal(b,danger,(squadOf(b)?.members??[]).filter(m=>m!==b&&m.evadeShell===danger&&m.evadeGoal).map(m=>m.evadeGoal));b.state='evading';b.orderKind='scatter';b.path=[];b.pathTarget=null;b.pathAt=0;
  }
  if(activeShell(b.evadeShell)&&b.evadeGoal){
    b.state='evading';b.orderKind='scatter';if(moveToPosition(b,b.evadeGoal)){b.moveDirection=null;}else if(b.moveDirection!==null)b.d=b.moveDirection;return true;
